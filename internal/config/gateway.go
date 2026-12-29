@@ -69,13 +69,14 @@ type ToolVersion struct {
 }
 
 type RunAccess struct {
-	Host             string    `json:"host"`
-	CertFile         string    `json:"cert_file"`
-	KeyFile          string    `json:"key_file"`
-	TokenSHA256      string    `json:"token_sha256"`
-	ExpiresAt        time.Time `json:"expires_at"`
-	ReadCallID       string    `json:"read_call_id"`
-	SideEffectCallID string    `json:"side_effect_call_id"`
+	Host              string    `json:"host"`
+	CertFile          string    `json:"cert_file"`
+	KeyFile           string    `json:"key_file"`
+	TokenSHA256       string    `json:"token_sha256"`
+	ExpiresAt         time.Time `json:"expires_at"`
+	ReadCallID        string    `json:"read_call_id"`
+	SideEffectCallID  string    `json:"side_effect_call_id"`
+	BoundedToolBudget bool      `json:"bounded_tool_budget,omitempty"`
 }
 
 type SeamB struct {

@@ -118,7 +118,23 @@ func NewRunHandler(ctx context.Context, cfg config.Config, pool *postgres.Pool) 
 		return nil, nil, nil, err
 	}
 	tools := mcp.Tools{Discovery: discovery, Calls: calls, Identity: identity}
-	handler := mcp.NewRunHTTP(tools, access.Host, digest, access.ExpiresAt, access.ReadCallID, access.SideEffectCallID, time.Duration(cfg.MCP.RequestTimeout))
+	var budget []mcp.ToolBudget
+	if access.BoundedToolBudget {
+		if len(definitions) != 1 {
+			closeConnections()
+			return nil, nil, nil, errors.New("bounded tool budget requires exactly one pinned tool")
+		}
+		callID := access.ReadCallID
+		if definitions[0].SideEffect {
+			callID = access.SideEffectCallID
+		}
+		if callID != mcp.BoundedToolCallID {
+			closeConnections()
+			return nil, nil, nil, errors.New("bounded tool budget requires the reserved logical invocation identity")
+		}
+		budget = []mcp.ToolBudget{{CallID: callID, Query: ledger}}
+	}
+	handler := mcp.NewRunHTTP(tools, access.Host, digest, access.ExpiresAt, access.ReadCallID, access.SideEffectCallID, time.Duration(cfg.MCP.RequestTimeout), budget...)
 	return handler, &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}}, closeConnections, nil
 }
 

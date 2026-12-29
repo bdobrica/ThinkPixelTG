@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -27,22 +28,32 @@ type runHTTP struct {
 	host              string
 	tokenDigest       [sha256.Size]byte
 	expiresAt         time.Time
+	budget            *ToolBudget
+	budgetClosed      atomic.Bool
 	dispatchTimeout   time.Duration
 	requestInProgress chan struct{}
 }
 
-func NewRunHTTP(tools Tools, host string, tokenDigest [sha256.Size]byte, expiresAt time.Time, readID, writeID string, dispatchTimeout time.Duration) http.Handler {
+func NewRunHTTP(tools Tools, host string, tokenDigest [sha256.Size]byte, expiresAt time.Time, readID, writeID string, dispatchTimeout time.Duration, budget ...ToolBudget) http.Handler {
 	tools.callIDs = &runCallIDs{read: readID, write: writeID}
-	return &runHTTP{
+	handler := &runHTTP{
 		tools: tools, host: host, tokenDigest: tokenDigest, expiresAt: expiresAt, dispatchTimeout: dispatchTimeout,
 		requestInProgress: make(chan struct{}, 1),
 	}
+	if len(budget) == 1 {
+		handler.budget = &budget[0]
+	}
+	return handler
 }
 
 func (handler *runHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.TLS == nil || r.Host != handler.host || len(r.Header.Values("Origin")) != 0 {
 		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	if r.URL.EscapedPath() == ToolBudgetPath && handler.budget != nil {
+		handler.serveToolBudget(w, r)
 		return
 	}
 	if r.URL.EscapedPath() != HTTPPath || r.URL.RawQuery != "" || r.URL.ForceQuery {
@@ -73,6 +84,11 @@ func (handler *runHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer func() { <-handler.requestInProgress }()
 	default:
 		w.WriteHeader(http.StatusTooManyRequests)
+		return
+	}
+
+	if handler.budgetClosed.Load() {
+		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
 
@@ -123,7 +139,11 @@ func (handler *runHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (handler *runHTTP) authorized(headers http.Header) bool {
-	if !time.Now().Before(handler.expiresAt) || len(headers.Values("Authorization")) != 1 {
+	return time.Now().Before(handler.expiresAt) && handler.matchesToken(headers)
+}
+
+func (handler *runHTTP) matchesToken(headers http.Header) bool {
+	if len(headers.Values("Authorization")) != 1 {
 		return false
 	}
 	token, present := strings.CutPrefix(headers.Get("Authorization"), "Bearer ")

@@ -19,7 +19,7 @@ func TestRunHTTPBindsTransportAndCommentIdentity(t *testing.T) {
 	const (
 		host   = "tg.example:8443"
 		token  = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-		callID = "approved-comment-1"
+		callID = BoundedToolCallID
 		name   = "github.pull.comment__1.0.0"
 	)
 	identity := ports.InvocationIdentity{TenantID: "tenant", Subject: "subject", RunID: "run", WorkloadID: "worker"}
@@ -52,7 +52,24 @@ func TestRunHTTPBindsTransportAndCommentIdentity(t *testing.T) {
 		return request
 	}
 	digest := sha256.Sum256([]byte(token))
-	handler := NewRunHTTP(tools, host, digest, time.Now().Add(time.Minute), "approved-read-1", callID, requestTimeout)
+	handler := NewRunHTTP(tools, host, digest, time.Now().Add(time.Minute), "approved-read-1", callID, requestTimeout,
+		ToolBudget{CallID: callID, Query: budgetQuery(func(_ context.Context, caller ports.InvocationIdentity, id string) (ports.ToolCallView, error) {
+			if caller != identity || id != callID || calls != 1 {
+				t.Fatal("tool receipt did not inspect the acquired Run slot")
+			}
+			return ports.ToolCallView{ToolCallID: callID}, nil
+		})})
+	budget := func(method string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(method, "https://"+host+ToolBudgetPath, nil)
+		request.Header.Set("Authorization", "Bearer "+token)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		return response
+	}
+	if got := budget(http.MethodGet); got.Code != 200 || !strings.Contains(got.Body.String(), `"tool_calls_limit":1`) ||
+		strings.Contains(got.Body.String(), "tool_calls_used") {
+		t.Fatalf("unexpected Tool Budget proof: %d %s", got.Code, got.Body.String())
+	}
 	for _, test := range []struct {
 		name   string
 		edit   func(*http.Request)
@@ -80,16 +97,31 @@ func TestRunHTTPBindsTransportAndCommentIdentity(t *testing.T) {
 	for _, test := range []struct {
 		id   string
 		body string
-	}{{"unapproved-comment", "authorization_denied"}, {callID, "post_tool"}} {
+	}{{"unapproved-comment", "authorization_denied"}, {callID, "post_tool"}, {"second-comment", "authorization_denied"}} {
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, createRequest(test.id))
 		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), test.body) {
 			t.Fatalf("unexpected result: %d %q", response.Code, response.Body)
 		}
 	}
+	if got := budget(http.MethodPost); got.Code != 200 || !strings.Contains(got.Body.String(), `"tool_calls_used":1`) ||
+		!strings.Contains(got.Body.String(), `"closed":true`) {
+		t.Fatalf("unexpected Tool Budget close receipt: %d %s", got.Code, got.Body.String())
+	}
+	closed := httptest.NewRecorder()
+	handler.ServeHTTP(closed, createRequest(callID))
+	if closed.Code != http.StatusUnauthorized || calls != 1 {
+		t.Fatal("closed credential reached the canonical invocation service")
+	}
 	response := httptest.NewRecorder()
 	NewRunHTTP(tools, host, digest, time.Now().Add(-time.Second), "approved-read-1", callID, requestTimeout).ServeHTTP(response, createRequest(callID))
 	if response.Code != http.StatusUnauthorized || calls != 1 {
 		t.Fatalf("expired credential was accepted: %d, dispatched %d times", response.Code, calls)
 	}
+}
+
+type budgetQuery func(context.Context, ports.InvocationIdentity, string) (ports.ToolCallView, error)
+
+func (q budgetQuery) GetToolCall(ctx context.Context, identity ports.InvocationIdentity, id string) (ports.ToolCallView, error) {
+	return q(ctx, identity, id)
 }

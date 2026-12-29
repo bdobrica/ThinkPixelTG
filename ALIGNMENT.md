@@ -6,6 +6,10 @@ This file defines how **ThinkPixelTG** stays aligned with the wider ThinkPixel p
 
 ThinkPixelTG is the **trusted tool-execution enforcement plane**. It mediates governed tool calls so authorization, approvals, downstream credentials, guardrails, side-effect semantics, metering, and evidence remain outside the model/harness.
 
+The [one-call Run gateway profile](docs/contracts/mcp.md#one-call-budget-receipt)
+uses the canonical invocation ledger to enforce one stable slot and exposes
+a Run-bound receipt. AG continues to authorize the tool operation.
+
 ## This repository owns
 
 - Canonical tool/connector invocation semantics and the harness-facing protocol adapters.

@@ -96,3 +96,25 @@ MCP budgets. The default request budget is ten seconds. Configure enough
 framing time for response delivery and setup time for the bridge to establish
 TLS. The caller context, Run expiry, and current AG authorization still bound
 execution. See [runtime settings](../operations/configuration.md).
+
+### One-call budget receipt
+
+A Run gateway configured with `access.bounded_tool_budget: true` requires one
+pinned tool version. Set the applicable `read_call_id` or `side_effect_call_id`
+to `bounded-run-call-v1`. This stable identity scopes the single acquisition to
+the Run in PostgreSQL, including across gateway restarts. A different call ID
+is refused before authorization or connector dispatch. An exact replay
+returns the existing invocation, and a conflicting replay is refused. AG
+authorization still applies before the connector may run.
+
+Over the same TLS origin and with the same Run-bound MCP bearer,
+`GET /mcp/tool-budget/v1` reports `schema_version: "1.0.0"`, `run_id`,
+`tool_calls_limit: 1`, `expires_at`, and `closed`.
+`POST /mcp/tool-budget/v1` closes the gateway instance to MCP admissions, waits
+for any in-flight call to leave the dispatch boundary, and also reports
+`tool_calls_used`. Both requests have empty bodies. The usage count is one if the
+slot was acquired, even if a later decision or connector failed, and zero if
+it was unused. The caller must keep the gateway isolated to the same Run and
+retire the Run when it finishes. If the gateway process restarts, the durable
+invocation keeps the slot from being allocated again. The old token also
+expires at its configured cutoff.
