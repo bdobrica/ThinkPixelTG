@@ -21,7 +21,17 @@ quay.io/bdobrica/thinkpixeltg@sha256:5a1bcd22cef2dbb345b4cd07aecf51d9aa049de0b96
   when it probed the PostgreSQL pod on TCP port 5432.
 - The catalog preparation Job published and enabled the reviewed `1.0.0`
   versions of `github.pull.get` and `github.pull.comment` for the demo tenant.
-  The operator Run Pod passed server-side admission validation.
+  The operator Run Pod served MCP over its private socket on an active AG Run.
+  Codex discovered both tools and called both through the compiled bridge over
+  an authenticated operator session. AG Seam B returned an allow for the read
+  and a deny for the comment over mTLS. TG persisted both decisions. Codex
+  received `credential_unavailable` for the read and `authorization_denied`
+  for the comment on the final pass. Initial calls failed closed while AG or
+  TG could not complete authorization in time.
+- The cluster smoke stopped at the credential boundary. A scratch-repository
+  credential was absent. The [local canary](phase-9-evidence.md) covers the
+  provider-confirmed read and comment. The cluster smoke used an operator
+  session, so the AR sandbox path still requires integration.
 - The repository gate passed OpenAPI, generation, lint, vet, unit, race,
   PostgreSQL integration and migration, security, MCP conformance, and license
   checks. `govulncheck` reported the same 22 reachable IDs as the pre-demo parent.
