@@ -7,6 +7,7 @@ import http.server
 import json
 import os
 from pathlib import Path
+import re
 import ssl
 import subprocess
 import urllib.error
@@ -113,6 +114,13 @@ def main():
             if len(response) > MAX_RESPONSE or 300 <= code < 400:
                 self.send_error(502)
                 return
+            if code in {200, 201} and request_id and re.fullmatch(r"[a-zA-Z0-9:-]{1,128}", request_id):
+                try:
+                    object_id = json.loads(response).get("id")
+                except (AttributeError, ValueError):
+                    object_id = None
+                if type(object_id) is int and object_id > 0:
+                    print(f"GitHub {self.command} HTTP {code} request {request_id} object {object_id}", flush=True)
             self.send_response(code)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(response)))

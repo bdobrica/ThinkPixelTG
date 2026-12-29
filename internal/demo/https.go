@@ -22,14 +22,15 @@ func serveHTTPS(ctx context.Context, cfg mcpHTTPSettings, tools mcp.Tools) error
 	if err != nil || digest == (domain.Digest{}) || hostErr != nil || host.Hostname() == "" || host.User != nil ||
 		host.Host != cfg.Host || host.Port() == "" || listenErr != nil || port == "" ||
 		!filepath.IsAbs(cfg.Cert) || !filepath.IsAbs(cfg.Key) || !cfg.ExpiresAt.After(now) ||
-		cfg.ExpiresAt.After(now.Add(5*time.Minute)) || !canaryID.MatchString(cfg.SideEffectCallID) {
-		return errors.New("invalid demo HTTPS host, TLS files, Run token deadline or comment identity")
+		cfg.ExpiresAt.After(now.Add(5*time.Minute)) || !canaryID.MatchString(cfg.ReadCallID) ||
+		!canaryID.MatchString(cfg.SideEffectCallID) || cfg.ReadCallID == cfg.SideEffectCallID {
+		return errors.New("invalid demo HTTPS host, TLS files, Run token deadline or call identities")
 	}
 	ctx, cancel := context.WithDeadline(ctx, cfg.ExpiresAt)
 	defer cancel()
 	server := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           mcp.NewRunHTTP(tools, cfg.Host, digest, cfg.ExpiresAt, cfg.SideEffectCallID),
+		Handler:           mcp.NewRunHTTP(tools, cfg.Host, digest, cfg.ExpiresAt, cfg.ReadCallID, cfg.SideEffectCallID),
 		ReadHeaderTimeout: 3 * time.Second,
 		ReadTimeout:       5 * time.Second,
 		WriteTimeout:      15 * time.Second,

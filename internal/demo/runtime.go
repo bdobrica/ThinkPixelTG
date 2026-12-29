@@ -67,6 +67,7 @@ type mcpHTTPSettings struct {
 	Key              string    `json:"key_file"`
 	TokenSHA256      string    `json:"token_sha256"`
 	ExpiresAt        time.Time `json:"expires_at"`
+	ReadCallID       string    `json:"read_call_id"`
 	SideEffectCallID string    `json:"side_effect_call_id"`
 }
 

@@ -1,4 +1,4 @@
-// Command thinkpixeltg-mcp bridges a Codex stdio process to a local TG socket.
+// Command thinkpixeltg-mcp bridges Codex stdio to a Run-bound TG endpoint.
 package main
 
 import (
@@ -9,18 +9,37 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/bdobrica/ThinkPixelTG/internal/adapters/mcp"
 )
 
 func main() {
-	if len(os.Args) != 2 || !filepath.IsAbs(os.Args[1]) {
-		fmt.Fprintln(os.Stderr, "usage: thinkpixeltg-mcp /absolute/path/to/run.sock")
+	var err error
+	switch {
+	case len(os.Args) == 2 && filepath.IsAbs(os.Args[1]):
+		err = bridge(os.Args[1])
+	case len(os.Args) == 3 && os.Args[1] == "--endpoint":
+		ca, readErr := os.ReadFile(os.Getenv("CODEX_CA_CERTIFICATE"))
+		if readErr != nil {
+			fmt.Fprintln(os.Stderr, "TG MCP trust bundle unavailable")
+			os.Exit(1)
+		}
+		err = mcp.BridgeHTTPS(context.Background(), stdio{}, os.Args[2], os.Getenv("THINKPIXEL_TG_MCP_TOKEN"), ca)
+	default:
+		fmt.Fprintln(os.Stderr, "usage: thinkpixeltg-mcp /absolute/path/to/run.sock or --endpoint HTTPS_URL")
 		os.Exit(2)
 	}
-	if err := bridge(os.Args[1]); err != nil {
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "TG MCP bridge disconnected")
 		os.Exit(1)
 	}
 }
+
+type stdio struct{}
+
+func (stdio) Read(data []byte) (int, error)  { return os.Stdin.Read(data) }
+func (stdio) Write(data []byte) (int, error) { return os.Stdout.Write(data) }
+func (stdio) Close() error                   { return os.Stdin.Close() }
 
 func bridge(path string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

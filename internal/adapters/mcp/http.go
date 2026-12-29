@@ -18,25 +18,25 @@ const HTTPPath = "/mcp"
 
 // RunHTTP serves MCP for one identity installed by the trusted launcher. The
 // opaque bearer is valid only on this instance and before its Run deadline.
-type RunHTTP struct {
-	Tools             Tools
-	Host              string
-	TokenDigest       [sha256.Size]byte
-	ExpiresAt         time.Time
-	SideEffectCallID  string
+type runHTTP struct {
+	tools             Tools
+	host              string
+	tokenDigest       [sha256.Size]byte
+	expiresAt         time.Time
 	requestInProgress chan struct{}
 }
 
-func NewRunHTTP(tools Tools, host string, tokenDigest [sha256.Size]byte, expiresAt time.Time, sideEffectCallID string) http.Handler {
-	return &RunHTTP{
-		Tools: tools, Host: host, TokenDigest: tokenDigest, ExpiresAt: expiresAt,
-		SideEffectCallID: sideEffectCallID, requestInProgress: make(chan struct{}, 1),
+func NewRunHTTP(tools Tools, host string, tokenDigest [sha256.Size]byte, expiresAt time.Time, readID, writeID string) http.Handler {
+	tools.callIDs = &runCallIDs{read: readID, write: writeID}
+	return &runHTTP{
+		tools: tools, host: host, tokenDigest: tokenDigest, expiresAt: expiresAt,
+		requestInProgress: make(chan struct{}, 1),
 	}
 }
 
-func (handler *RunHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (handler *runHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if r.TLS == nil || r.Host != handler.Host || len(r.Header.Values("Origin")) != 0 {
+	if r.TLS == nil || r.Host != handler.host || len(r.Header.Values("Origin")) != 0 {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
@@ -99,17 +99,15 @@ func (handler *RunHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	if !time.Now().Before(handler.ExpiresAt) {
+	if !time.Now().Before(handler.expiresAt) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
 	ctx, cancel := context.WithDeadline(r.Context(), time.Now().Add(10*time.Second))
 	defer cancel()
-	ctx, stop := context.WithDeadline(ctx, handler.ExpiresAt)
+	ctx, stop := context.WithDeadline(ctx, handler.expiresAt)
 	defer stop()
-	tools := handler.Tools
-	tools.sideEffectCallID = &handler.SideEffectCallID
-	result, problem := tools.dispatch(ctx, request.Method, params)
+	result, problem := handler.tools.dispatch(ctx, request.Method, params)
 	status := http.StatusOK
 	if problem != nil && problem.Code == -32601 {
 		status = http.StatusNotFound
@@ -117,8 +115,8 @@ func (handler *RunHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	writeHTTPReply(w, status, reply{ID: request.ID, Result: result, Error: problem})
 }
 
-func (handler *RunHTTP) authorized(headers http.Header) bool {
-	if !time.Now().Before(handler.ExpiresAt) || len(headers.Values("Authorization")) != 1 {
+func (handler *runHTTP) authorized(headers http.Header) bool {
+	if !time.Now().Before(handler.expiresAt) || len(headers.Values("Authorization")) != 1 {
 		return false
 	}
 	token, present := strings.CutPrefix(headers.Get("Authorization"), "Bearer ")
@@ -126,7 +124,7 @@ func (handler *RunHTTP) authorized(headers http.Header) bool {
 		return false
 	}
 	digest := sha256.Sum256([]byte(token))
-	return subtle.ConstantTimeCompare(digest[:], handler.TokenDigest[:]) == 1
+	return subtle.ConstantTimeCompare(digest[:], handler.tokenDigest[:]) == 1
 }
 
 func acceptsMCP(headers []string) bool {

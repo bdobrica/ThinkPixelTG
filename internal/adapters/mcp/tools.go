@@ -24,9 +24,12 @@ type Tools struct {
 	Calls     gatewayhttp.ToolCallCreator
 	// Identity comes from the authenticated transport or trusted local launcher.
 	Identity ports.InvocationIdentity
-	// If set, side-effecting calls must reuse this operator-supplied identity.
-	sideEffectCallID *string
+	callIDs  *runCallIDs
 }
+
+// runCallIDs bounds the Run to one read and one write identity. TG's invocation
+// ledger owns replay and conflict detection for each ID.
+type runCallIDs struct{ read, write string }
 
 type tool struct {
 	Name         string          `json:"name"`
@@ -115,12 +118,16 @@ func (tools Tools) call(ctx context.Context, name string, args map[string]json.R
 		if nameFor(record.ToolID, record.Version) != name {
 			continue
 		}
-		if tools.sideEffectCallID != nil && callID != *tools.sideEffectCallID {
+		if tools.callIDs != nil {
 			metadata, err := gatewayhttp.ProjectDiscoveryTool(record)
 			if err != nil {
 				return nil, &rpcError{Code: -32603, Message: "Tool metadata unavailable"}
 			}
+			allowed := tools.callIDs.read
 			if metadata.SideEffect {
+				allowed = tools.callIDs.write
+			}
+			if callID != allowed {
 				return statusResult(map[string]any{"error_code": domain.CodeAuthorizationDenied}, true), nil
 			}
 		}

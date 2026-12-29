@@ -97,10 +97,22 @@ version digest, worker, active policy version and deadline on standard input.
 Set `TPTG_HOMELAB_IMAGE` to the immutable TG image reference. The hook installs
 the Run configuration and exact Attempt ingress policy, waits for TG readiness,
 and returns the bearer on its protected standard output. Give it only to Codex
-in the fenced START as `THINKPIXEL_TG_MCP_TOKEN`. Configure the native MCP URL
-as `https://thinkpixeltg-mcp.thinkpixel-tg.svc.cluster.local:8443/mcp` and set
-`bearer_token_env_var = "THINKPIXEL_TG_MCP_TOKEN"`. Invoke the hook with
-`--cleanup` and the same Run and Attempt IDs when the Attempt retires.
+in the fenced START as `THINKPIXEL_TG_MCP_TOKEN`. Include the compiled
+`thinkpixeltg-mcp` binary in the pinned guest image and configure Codex using
+the following stdio settings. The bridge reads the pinned CA bundle from
+`CODEX_CA_CERTIFICATE`.
+
+```toml
+[mcp_servers.thinkpixeltg]
+command = "/usr/local/bin/thinkpixeltg-mcp"
+args = ["--endpoint", "https://thinkpixeltg-mcp.thinkpixel-tg.svc.cluster.local:8443/mcp"]
+env_vars = ["THINKPIXEL_TG_MCP_TOKEN", "CODEX_CA_CERTIFICATE"]
+required = true
+```
+
+Invoke the hook with `--cleanup` and the same Run and Attempt IDs when the
+Attempt retires. Use `homelab-suite-read-01` and `homelab-suite-comment-01`
+as the `thinkpixel_tool_call_id` for the two demo actions.
 
 The operator can keep GitHub CLI credentials on the workstation by running
 `github-relay.py` behind a temporary SSH reverse tunnel. Its HTTPS certificate

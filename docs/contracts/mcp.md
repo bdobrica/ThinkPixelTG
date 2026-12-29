@@ -109,7 +109,12 @@ The endpoint accepts only `POST /mcp`, rejects browser Origin headers, and check
 the exact HTTP Host and routing metadata against the JSON-RPC envelope. It uses
 request-scoped cancellation, admits one request at a time, and issues no MCP
 session. The existing `tools/list` and `tools/call` implementation serves both
-transports. A side-effecting call must use the one logical ID installed by the
-launcher. AG evaluates every new operation and binds the approved demo comment
+transports. The launcher installs one logical read ID and one logical write ID
+for the Run. AG evaluates every new operation and binds the approved demo comment
 to the configured Run, resource and argument digest. The provider credential
 is a separate gateway-only capability.
+
+Codex 0.180.0 uses an older revision on its native HTTP transport. The homelab
+guest uses the pinned stdio transport to `thinkpixeltg-mcp --endpoint HTTPS_URL`.
+The bridge translates framing and routing headers, validates the configured
+TLS trust root, and cancels in-flight HTTP requests when Codex cancels them.

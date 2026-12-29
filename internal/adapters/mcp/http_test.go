@@ -52,7 +52,7 @@ func TestRunHTTPBindsTransportAndCommentIdentity(t *testing.T) {
 		return request
 	}
 	digest := sha256.Sum256([]byte(token))
-	handler := NewRunHTTP(tools, host, digest, time.Now().Add(time.Minute), callID)
+	handler := NewRunHTTP(tools, host, digest, time.Now().Add(time.Minute), "approved-read-1", callID)
 	for _, test := range []struct {
 		name   string
 		edit   func(*http.Request)
@@ -88,7 +88,7 @@ func TestRunHTTPBindsTransportAndCommentIdentity(t *testing.T) {
 		}
 	}
 	response := httptest.NewRecorder()
-	NewRunHTTP(tools, host, digest, time.Now().Add(-time.Second), callID).ServeHTTP(response, createRequest(callID))
+	NewRunHTTP(tools, host, digest, time.Now().Add(-time.Second), "approved-read-1", callID).ServeHTTP(response, createRequest(callID))
 	if response.Code != http.StatusUnauthorized || calls != 1 {
 		t.Fatalf("expired credential was accepted: %d, dispatched %d times", response.Code, calls)
 	}

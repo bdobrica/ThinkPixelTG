@@ -79,7 +79,8 @@ def resources(binding, labels, image, token, use_relay):
             "listen": ":8443", "host": HOST, "cert_file": "/var/run/tg-mcp/tls.crt",
             "key_file": "/var/run/tg-mcp/tls.key",
             "token_sha256": hashlib.sha256(token.encode("ascii")).hexdigest(),
-            "expires_at": expiry.isoformat(), "side_effect_call_id": "homelab-suite-comment-01",
+            "expires_at": expiry.isoformat(), "read_call_id": "homelab-suite-read-01",
+            "side_effect_call_id": "homelab-suite-comment-01",
         },
     }
     if use_relay:
