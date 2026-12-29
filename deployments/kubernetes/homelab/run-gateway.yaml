@@ -35,7 +35,7 @@ spec:
   serviceAccountName: thinkpixeltg
   automountServiceAccountToken: false
   enableServiceLinks: false
-  restartPolicy: Never
+  restartPolicy: OnFailure
   activeDeadlineSeconds: 300
   securityContext:
     runAsNonRoot: true
