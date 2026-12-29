@@ -31,8 +31,9 @@ func Run(ctx context.Context, args []string, output io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if args[0] == "serve" && (cfg.SeamB == nil || !filepath.IsAbs(cfg.Socket)) {
-		return errors.New("demo serve requires Seam B mTLS configuration and an absolute Unix socket path")
+	if args[0] == "serve" && (cfg.SeamB == nil || cfg.Socket != "" && cfg.MCPHTTP != nil ||
+		cfg.MCPHTTP == nil && !filepath.IsAbs(cfg.Socket)) {
+		return errors.New("demo serve requires Seam B mTLS and exactly one Unix socket or HTTPS listener")
 	}
 	catalog := demoCatalog{identity: cfg.identity(), tools: make(map[ports.ToolVersionKey]domain.ToolVersionDefinition)}
 	for _, operation := range []string{github.PullGet, github.PullComment} {
@@ -62,7 +63,11 @@ func Run(ctx context.Context, args []string, output io.Writer) error {
 		return err
 	}
 	if args[0] == "serve" {
-		return serveSocket(ctx, cfg.Socket, mcp.Tools{Discovery: discovery, Calls: calls, Identity: catalog.identity})
+		tools := mcp.Tools{Discovery: discovery, Calls: calls, Identity: catalog.identity}
+		if cfg.MCPHTTP != nil {
+			return serveHTTPS(ctx, *cfg.MCPHTTP, tools)
+		}
+		return serveSocket(ctx, cfg.Socket, tools)
 	}
 	for _, operation := range []string{github.PullGet, github.PullComment} {
 		arguments := map[string]any{"repository": cfg.qualifiedRepository(), "pull_number": cfg.PullNumber}

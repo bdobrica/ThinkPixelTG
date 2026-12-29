@@ -1,0 +1,61 @@
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: tg-mcp-selfsigned
+  namespace: thinkpixel-tg
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: tg-mcp-ca
+  namespace: thinkpixel-tg
+spec:
+  isCA: true
+  commonName: ThinkPixel TG homelab MCP CA
+  secretName: tg-mcp-ca
+  issuerRef:
+    name: tg-mcp-selfsigned
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: tg-mcp-ca
+  namespace: thinkpixel-tg
+spec:
+  ca:
+    secretName: tg-mcp-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: tg-mcp-tls
+  namespace: thinkpixel-tg
+spec:
+  secretName: tg-mcp-tls
+  dnsNames: [thinkpixeltg-mcp.thinkpixel-tg.svc.cluster.local]
+  issuerRef:
+    name: tg-mcp-ca
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  usages: [server auth, digital signature]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: thinkpixeltg-mcp
+  namespace: thinkpixel-tg
+spec:
+  selector:
+    app: thinkpixeltg
+    component: demo-run
+    mcp-profile: https
+  ports:
+    - name: https
+      port: 8443
+      targetPort: 8443

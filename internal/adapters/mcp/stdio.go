@@ -26,6 +26,12 @@ type envelope struct {
 	Params  json.RawMessage `json:"params"`
 }
 
+type requestParams struct {
+	Meta      map[string]json.RawMessage `json:"_meta"`
+	Name      string                     `json:"name,omitempty"`
+	Arguments map[string]json.RawMessage `json:"arguments,omitempty"`
+}
+
 type reply struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id"`
@@ -67,12 +73,7 @@ func (tools Tools) Serve(ctx context.Context, stream io.ReadWriteCloser) error {
 	var cancel context.CancelFunc
 	var cancelled, inputClosed bool
 	write := func(response reply) error {
-		response.JSONRPC = "2.0"
-		encoded, err := json.Marshal(response)
-		if err != nil || len(encoded) >= maxMessageBytes {
-			encoded, _ = json.Marshal(reply{JSONRPC: "2.0", ID: response.ID, Error: &rpcError{Code: -32603, Message: "Response unavailable"}})
-		}
-		_, err = stream.Write(append(encoded, '\n'))
+		_, err := stream.Write(append(encodeReply(response), '\n'))
 		return err
 	}
 	defer func() {
@@ -165,20 +166,20 @@ func decodeRequest(line []byte) (envelope, *rpcError) {
 }
 
 func (tools Tools) handle(ctx context.Context, request envelope) (map[string]any, *rpcError) {
-	var params struct {
-		Meta      map[string]json.RawMessage `json:"_meta"`
-		Name      string                     `json:"name,omitempty"`
-		Arguments map[string]json.RawMessage `json:"arguments,omitempty"`
-	}
+	var params requestParams
 	if decode(request.Params, &params) != nil {
 		return nil, invalidParams()
 	}
+	return tools.dispatch(ctx, request.Method, params)
+}
+
+func (tools Tools) dispatch(ctx context.Context, method string, params requestParams) (map[string]any, *rpcError) {
 	var version string
 	if json.Unmarshal(params.Meta[metadataPrefix+"protocolVersion"], &version) != nil || version == "" {
 		return nil, invalidParams()
 	}
 	if version != ProtocolVersion {
-		return nil, &rpcError{Code: -32022, Message: "Unsupported protocol version", Data: map[string]any{"supported": []string{ProtocolVersion}}}
+		return nil, unsupportedVersion()
 	}
 	var capabilities map[string]json.RawMessage
 	if json.Unmarshal(params.Meta[metadataPrefix+"clientCapabilities"], &capabilities) != nil || capabilities == nil {
@@ -193,10 +194,10 @@ func (tools Tools) handle(ctx context.Context, request envelope) (map[string]any
 			return nil, invalidParams()
 		}
 	}
-	if request.Method != "tools/call" && (params.Name != "" || params.Arguments != nil) {
+	if method != "tools/call" && (params.Name != "" || params.Arguments != nil) {
 		return nil, invalidParams()
 	}
-	switch request.Method {
+	switch method {
 	case "server/discover":
 		return map[string]any{
 			"resultType": "complete", "supportedVersions": []string{ProtocolVersion}, "ttlMs": 0, "cacheScope": "private",
@@ -215,6 +216,19 @@ func (tools Tools) handle(ctx context.Context, request envelope) (map[string]any
 	default:
 		return nil, &rpcError{Code: -32601, Message: "Method unavailable"}
 	}
+}
+
+func encodeReply(response reply) []byte {
+	response.JSONRPC = "2.0"
+	encoded, err := json.Marshal(response)
+	if err != nil || len(encoded) >= maxMessageBytes {
+		encoded, _ = json.Marshal(reply{JSONRPC: "2.0", ID: response.ID, Error: &rpcError{Code: -32603, Message: "Response unavailable"}})
+	}
+	return encoded
+}
+
+func unsupportedVersion() *rpcError {
+	return &rpcError{Code: -32022, Message: "Unsupported protocol version", Data: map[string]any{"supported": []string{ProtocolVersion}}}
 }
 
 func decode(data []byte, target any) error {

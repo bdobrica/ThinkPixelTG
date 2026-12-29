@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -43,8 +44,13 @@ type settings struct {
 	Repository    string `json:"github_repository"`
 	PullNumber    int64  `json:"github_pull_number"`
 	CredentialRef string `json:"github_credential_ref"`
-	Socket        string `json:"socket"`
-	SeamB         *struct {
+	GitHubRelay   *struct {
+		Endpoint string `json:"endpoint"`
+		CA       string `json:"ca_file"`
+	} `json:"github_egress_relay"`
+	Socket  string           `json:"socket"`
+	MCPHTTP *mcpHTTPSettings `json:"mcp_http"`
+	SeamB   *struct {
 		Endpoint      string `json:"endpoint"`
 		CA            string `json:"ca_file"`
 		Cert          string `json:"client_cert_file"`
@@ -52,6 +58,16 @@ type settings struct {
 		PolicyProfile string `json:"policy_profile"`
 		PolicyVersion string `json:"policy_version"`
 	} `json:"seam_b"`
+}
+
+type mcpHTTPSettings struct {
+	Listen           string    `json:"listen"`
+	Host             string    `json:"host"`
+	Cert             string    `json:"cert_file"`
+	Key              string    `json:"key_file"`
+	TokenSHA256      string    `json:"token_sha256"`
+	ExpiresAt        time.Time `json:"expires_at"`
+	SideEffectCallID string    `json:"side_effect_call_id"`
 }
 
 var repoPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
@@ -110,9 +126,8 @@ func (cfg settings) authorizer() (ports.Authorizer, string, string, error) {
 	if err != nil {
 		return nil, "", "", errors.New("load Seam B client identity")
 	}
-	pem, err := os.ReadFile(seam.CA)
-	roots := x509.NewCertPool()
-	if err != nil || !roots.AppendCertsFromPEM(pem) {
+	roots, err := readTrustRoot(seam.CA)
+	if err != nil {
 		return nil, "", "", errors.New("load Seam B server trust")
 	}
 	transport := &http.Transport{TLSClientConfig: &tls.Config{
@@ -122,6 +137,15 @@ func (cfg settings) authorizer() (ports.Authorizer, string, string, error) {
 		Endpoint: seam.Endpoint, Client: &http.Client{Transport: transport}, Timeout: 3 * time.Second,
 	})
 	return client, seam.PolicyProfile, seam.PolicyVersion, err
+}
+
+func readTrustRoot(path string) (*x509.CertPool, error) {
+	pem, err := os.ReadFile(path)
+	roots := x509.NewCertPool()
+	if err != nil || !roots.AppendCertsFromPEM(pem) {
+		return nil, errors.New("load TLS trust root")
+	}
+	return roots, nil
 }
 
 type scratchAuthorization struct {
@@ -209,7 +233,34 @@ func newGitHubExecution(cfg settings, tools map[ports.ToolVersionKey]domain.Tool
 	if err != nil {
 		return execution, err
 	}
-	destination, _ := json.Marshal(map[string]string{"base_url": "https://api.github.com", "owner": cfg.Owner})
+	const githubAPI = "https://api.github.com"
+	baseURL, audience := githubAPI, "api.github.com"
+	policy := downstreamhttp.Policy{
+		AllowedSchemes: []string{"https"}, AllowedHosts: []string{audience}, AllowedPorts: []uint16{443},
+		AllowedRequestHeaders: []string{"Authorization", "Accept", "Content-Type", "User-Agent"},
+		RequestTimeout:        5 * time.Second, ConnectTimeout: 2 * time.Second, ResponseHeaderTimeout: 4 * time.Second,
+		MaxResponseBodyBytes: 64 << 10, MaxConnectionsPerHost: 2,
+	}
+	if relay := cfg.GitHubRelay; relay != nil {
+		authority, err := url.Parse(relay.Endpoint)
+		if err != nil || authority.Scheme != "https" || authority.User != nil || authority.Path != "" ||
+			authority.RawQuery != "" || authority.ForceQuery || authority.Fragment != "" {
+			return execution, errors.New("invalid demo GitHub relay endpoint")
+		}
+		address, addressErr := netip.ParseAddr(authority.Hostname())
+		port, portErr := strconv.ParseUint(authority.Port(), 10, 16)
+		if addressErr != nil || !address.Is4() || !address.IsPrivate() || portErr != nil || port == 0 {
+			return execution, errors.New("demo GitHub relay must be pinned to a private IPv4 address and port")
+		}
+		roots, err := readTrustRoot(relay.CA)
+		if err != nil {
+			return execution, errors.New("load demo GitHub relay trust")
+		}
+		baseURL, audience = relay.Endpoint, authority.Hostname()
+		policy.RootCAs, policy.AllowPrivateAddresses = roots, true
+		policy.AllowedHosts, policy.AllowedPorts = []string{audience}, []uint16{uint16(port)}
+	}
+	destination, _ := json.Marshal(map[string]string{"base_url": baseURL, "owner": cfg.Owner})
 	instance, err := domain.NewConnectorInstance(domain.ConnectorInstanceDefinition{
 		ID: instanceID, TenantID: tenant, Selector: "demo", ConnectorType: github.ConnectorType, Enabled: true,
 		DestinationConfig: destination, ConfigDigest: domain.DigestBytes(destination),
@@ -217,12 +268,7 @@ func newGitHubExecution(cfg settings, tools map[ports.ToolVersionKey]domain.Tool
 	if err != nil {
 		return execution, err
 	}
-	downstream, err := downstreamhttp.NewClient(downstreamhttp.Policy{
-		AllowedSchemes: []string{"https"}, AllowedHosts: []string{"api.github.com"}, AllowedPorts: []uint16{443},
-		AllowedRequestHeaders: []string{"Authorization", "Accept", "Content-Type", "User-Agent"},
-		RequestTimeout:        5 * time.Second, ConnectTimeout: 2 * time.Second, ResponseHeaderTimeout: 4 * time.Second,
-		MaxResponseBodyBytes: 64 << 10, MaxConnectionsPerHost: 2,
-	}, downstreamhttp.Options{})
+	downstream, err := downstreamhttp.NewClient(policy, downstreamhttp.Options{})
 	if err != nil {
 		return execution, err
 	}
@@ -244,7 +290,7 @@ func newGitHubExecution(cfg settings, tools map[ports.ToolVersionKey]domain.Tool
 	execution.binding, err = domain.NewCredentialBinding(domain.CredentialBindingDefinition{
 		ID: bindingID, TenantID: tenant, ConnectorInstanceID: instanceID, ToolSelectors: selectors, Enabled: true,
 		Provider: domain.CredentialProviderBinding{ProviderType: "development", ProviderRef: cfg.CredentialRef, Capability: domain.CapabilityAPIToken,
-			Audiences: []string{"api.github.com"}, Resources: []string{"repository:" + cfg.qualifiedRepository()}},
+			Audiences: []string{audience}, Resources: []string{"repository:" + cfg.qualifiedRepository()}},
 		Delegation: domain.SubjectDelegationPolicy{Mode: domain.DelegationNone},
 	})
 	if err != nil {

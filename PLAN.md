@@ -10,9 +10,10 @@ The central invariant is:
 
 > The harness may decide what it wants to do. ThinkPixelTG decides whether and how that operation is allowed to reach the downstream system.
 
-The suite demo uses the Phase 5 GitHub connector, AG Seam B and a Run-bound
-stdio bridge. Its [ARM64 homelab installation](docs/operations/homelab.md)
-deploys TG with a dedicated database and a time-limited operator smoke path.
+The suite demo uses the Phase 5 GitHub connector, AG Seam B and Run-bound MCP.
+Its [ARM64 homelab installation](docs/operations/homelab.md) deploys TG with a
+dedicated database, an operator stdio bridge and a time-limited HTTPS endpoint
+provisioned for the current AR Attempt.
 The production operations and remote MCP acceptance gates remain in their
 release phases.
 

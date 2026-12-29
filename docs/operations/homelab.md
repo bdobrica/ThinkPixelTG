@@ -82,8 +82,37 @@ kubectl -n thinkpixel-tg exec -i tg-demo-run -- /thinkpixeltg-mcp /run/tg/socket
 ```
 
 The one-Run Pod has a 30-minute cap. Remove it at the end of the smoke test and
-retain the database for invocation evidence. AR needs its own authenticated
-Run-bound transport before sandboxed Codex can invoke TG in the homelab.
+retain the database for invocation evidence.
+
+## Connect a governed AR Attempt
+
+Apply `mcp-https.yaml` and wait for certificate `tg-mcp-tls` to become Ready.
+Export its public `ca.crt` for the pinned AR Codex trust bundle. The private key
+stays in the TG namespace. The sandbox profile needs DNS and TCP 8443 access
+to `thinkpixeltg-mcp.thinkpixel-tg.svc.cluster.local`.
+
+The trusted AR launcher invokes `run-mcp.py` after claiming the AG Run and
+reserving the Attempt. Pass the Run, Attempt, tenant, subject, agent, approved
+version digest, worker, active policy version and deadline on standard input.
+Set `TPTG_HOMELAB_IMAGE` to the immutable TG image reference. The hook installs
+the Run configuration and exact Attempt ingress policy, waits for TG readiness,
+and returns the bearer on its protected standard output. Give it only to Codex
+in the fenced START as `THINKPIXEL_TG_MCP_TOKEN`. Configure the native MCP URL
+as `https://thinkpixeltg-mcp.thinkpixel-tg.svc.cluster.local:8443/mcp` and set
+`bearer_token_env_var = "THINKPIXEL_TG_MCP_TOKEN"`. Invoke the hook with
+`--cleanup` and the same Run and Attempt IDs when the Attempt retires.
+
+The operator can keep GitHub CLI credentials on the workstation by running
+`github-relay.py` behind a temporary SSH reverse tunnel. Its HTTPS certificate
+must validate for the configured control-plane IP. Put only its public CA in
+`tg-github-relay-ca` (key `ca.crt`) and its separate random bearer in
+`tg-scratch-github` (key `token`). Set `TPTG_HOMELAB_RELAY=1` for the hook,
+which permits egress to the relay on `10.10.10.10:54466`. The relay accepts
+only the reviewed scratch PR read by default. For the approved comment proof,
+use a protected, new `--write-marker` path to allow one POST of the exact demo
+body. If the POST outcome is uncertain, check the PR before permitting a new
+write. Stop the tunnel and relay and remove their projected resources after
+the smoke test.
 
 See the [deployment evidence](../homelab-deployment-evidence.md) for the
 verified image digest and installation results.

@@ -91,3 +91,25 @@ Replays use the existing invocation acquisition record with recovery disabled.
 GitHub. An ambiguous write requires provider-side inspection before a new
 logical call. The [operator runbook](../operations/github-mcp-demo.md) describes
 the trust boundary and the settings.
+
+## Homelab AR transport
+
+The homelab also accepts stateless Streamable HTTP on a private HTTPS endpoint.
+The trusted AR launcher provisions a TG pod for the current Run and reserved
+Attempt, sets a hard deadline, and delivers a random 256-bit bearer to the Codex
+process in its fenced START. Only the bearer digest is installed in the TG
+configuration. The issuer is the trusted homelab launcher and the audience is
+the single TG pod whose configuration binds the Run, workload and scratch PR.
+TG never takes those identities from the MCP caller. The Kubernetes ingress
+policy matches the exact AR Attempt pod label. The launcher retires the endpoint
+when the Attempt ends. The credential expires within five minutes and cannot
+authorize tool execution after AG stops accepting the Run's live worker lease.
+
+The endpoint accepts only `POST /mcp`, rejects browser Origin headers, and checks
+the exact HTTP Host and routing metadata against the JSON-RPC envelope. It uses
+request-scoped cancellation, admits one request at a time, and issues no MCP
+session. The existing `tools/list` and `tools/call` implementation serves both
+transports. A side-effecting call must use the one logical ID installed by the
+launcher. AG evaluates every new operation and binds the approved demo comment
+to the configured Run, resource and argument digest. The provider credential
+is a separate gateway-only capability.

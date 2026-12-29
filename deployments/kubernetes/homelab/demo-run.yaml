@@ -95,6 +95,12 @@ spec:
         - name: github
           mountPath: /var/run/tg-github
           readOnly: true
+        - name: mcp-tls
+          mountPath: /var/run/tg-mcp
+          readOnly: true
+        - name: github-relay-ca
+          mountPath: /var/run/tg-github-relay
+          readOnly: true
   volumes:
     - name: socket
       emptyDir: {sizeLimit: 16Mi}
@@ -118,4 +124,16 @@ spec:
       secret:
         secretName: tg-scratch-github
         defaultMode: 0440
+        optional: true
+    - name: mcp-tls
+      secret:
+        secretName: tg-mcp-tls
+        defaultMode: 0440
+        optional: true
+        items:
+          - {key: tls.crt, path: tls.crt}
+          - {key: tls.key, path: tls.key}
+    - name: github-relay-ca
+      configMap:
+        name: tg-github-relay-ca
         optional: true

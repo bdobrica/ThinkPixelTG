@@ -24,6 +24,8 @@ type Tools struct {
 	Calls     gatewayhttp.ToolCallCreator
 	// Identity comes from the authenticated transport or trusted local launcher.
 	Identity ports.InvocationIdentity
+	// If set, side-effecting calls must reuse this operator-supplied identity.
+	sideEffectCallID *string
 }
 
 type tool struct {
@@ -112,6 +114,15 @@ func (tools Tools) call(ctx context.Context, name string, args map[string]json.R
 	for _, record := range visible {
 		if nameFor(record.ToolID, record.Version) != name {
 			continue
+		}
+		if tools.sideEffectCallID != nil && callID != *tools.sideEffectCallID {
+			metadata, err := gatewayhttp.ProjectDiscoveryTool(record)
+			if err != nil {
+				return nil, &rpcError{Code: -32603, Message: "Tool metadata unavailable"}
+			}
+			if metadata.SideEffect {
+				return statusResult(map[string]any{"error_code": domain.CodeAuthorizationDenied}, true), nil
+			}
 		}
 		result, err := tools.Calls.Create(ctx, app.ToolCallRequest{
 			ToolCallID: callID, ToolID: record.ToolID, Version: record.Version,

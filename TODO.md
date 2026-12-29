@@ -25,8 +25,9 @@ Unless an item states otherwise, dependencies are the preceding items in the sam
 
 Continue from Phase 5 with the compiled GitHub canary, TG-to-AG Seam B, and
 MCP-001 through MCP-005 via the Codex stdio bridge. The homelab uses the ARM64
-image, dedicated PostgreSQL and a Run-bound operator MCP smoke. Phases 6–8 and
-the remaining release and remote MCP work stay on the release track. See the
+image, dedicated PostgreSQL and a private MCP HTTPS endpoint for one governed
+AR Attempt. Phases 6–8 and the remaining production MCP work stay on the
+release track. See the
 [scratch PR runbook](docs/operations/github-mcp-demo.md) and
 [homelab deployment](docs/operations/homelab.md).
 

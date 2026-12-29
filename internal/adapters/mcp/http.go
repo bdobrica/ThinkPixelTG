@@ -1,0 +1,181 @@
+package mcp
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"mime"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const HTTPPath = "/mcp"
+
+// RunHTTP serves MCP for one identity installed by the trusted launcher. The
+// opaque bearer is valid only on this instance and before its Run deadline.
+type RunHTTP struct {
+	Tools             Tools
+	Host              string
+	TokenDigest       [sha256.Size]byte
+	ExpiresAt         time.Time
+	SideEffectCallID  string
+	requestInProgress chan struct{}
+}
+
+func NewRunHTTP(tools Tools, host string, tokenDigest [sha256.Size]byte, expiresAt time.Time, sideEffectCallID string) http.Handler {
+	return &RunHTTP{
+		Tools: tools, Host: host, TokenDigest: tokenDigest, ExpiresAt: expiresAt,
+		SideEffectCallID: sideEffectCallID, requestInProgress: make(chan struct{}, 1),
+	}
+}
+
+func (handler *RunHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.TLS == nil || r.Host != handler.Host || len(r.Header.Values("Origin")) != 0 {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	if r.URL.EscapedPath() != HTTPPath || r.URL.RawQuery != "" || r.URL.ForceQuery {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	if !handler.authorized(r.Header) {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || contentType != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
+		w.WriteHeader(http.StatusUnsupportedMediaType)
+		return
+	}
+	if !acceptsMCP(r.Header.Values("Accept")) {
+		w.WriteHeader(http.StatusNotAcceptable)
+		return
+	}
+	select {
+	case handler.requestInProgress <- struct{}{}:
+		defer func() { <-handler.requestInProgress }()
+	default:
+		w.WriteHeader(http.StatusTooManyRequests)
+		return
+	}
+
+	wire, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxMessageBytes))
+	if err != nil {
+		w.WriteHeader(http.StatusRequestEntityTooLarge)
+		return
+	}
+	request, problem := decodeRequest(wire)
+	if problem != nil {
+		writeHTTPReply(w, http.StatusBadRequest, reply{ID: request.ID, Error: problem})
+		return
+	}
+	var params requestParams
+	if decode(request.Params, &params) != nil {
+		writeHTTPReply(w, http.StatusBadRequest, reply{ID: request.ID, Error: invalidParams()})
+		return
+	}
+	version, ok := matchingHeaders(r.Header, request.Method, params)
+	if !ok {
+		writeHTTPReply(w, http.StatusBadRequest, reply{ID: request.ID, Error: &rpcError{Code: -32020, Message: "MCP routing header mismatch"}})
+		return
+	}
+	if version != ProtocolVersion {
+		writeHTTPReply(w, http.StatusBadRequest, reply{ID: request.ID, Error: unsupportedVersion()})
+		return
+	}
+	if request.ID == nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if !time.Now().Before(handler.ExpiresAt) {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	ctx, cancel := context.WithDeadline(r.Context(), time.Now().Add(10*time.Second))
+	defer cancel()
+	ctx, stop := context.WithDeadline(ctx, handler.ExpiresAt)
+	defer stop()
+	tools := handler.Tools
+	tools.sideEffectCallID = &handler.SideEffectCallID
+	result, problem := tools.dispatch(ctx, request.Method, params)
+	status := http.StatusOK
+	if problem != nil && problem.Code == -32601 {
+		status = http.StatusNotFound
+	}
+	writeHTTPReply(w, status, reply{ID: request.ID, Result: result, Error: problem})
+}
+
+func (handler *RunHTTP) authorized(headers http.Header) bool {
+	if !time.Now().Before(handler.ExpiresAt) || len(headers.Values("Authorization")) != 1 {
+		return false
+	}
+	token, present := strings.CutPrefix(headers.Get("Authorization"), "Bearer ")
+	if !present || len(token) != base64.RawURLEncoding.EncodedLen(sha256.Size) {
+		return false
+	}
+	digest := sha256.Sum256([]byte(token))
+	return subtle.ConstantTimeCompare(digest[:], handler.TokenDigest[:]) == 1
+}
+
+func acceptsMCP(headers []string) bool {
+	var jsonOK, streamOK bool
+	for _, value := range headers {
+		for _, item := range strings.Split(value, ",") {
+			kind, params, err := mime.ParseMediaType(item)
+			if err != nil {
+				continue
+			}
+			if q, exists := params["q"]; exists {
+				weight, err := strconv.ParseFloat(q, 64)
+				if err != nil || !(weight > 0 && weight <= 1) {
+					continue
+				}
+			}
+			jsonOK = jsonOK || kind == "application/json"
+			streamOK = streamOK || kind == "text/event-stream"
+		}
+	}
+	return jsonOK && streamOK
+}
+
+func matchingHeaders(headers http.Header, method string, params requestParams) (string, bool) {
+	var version string
+	if json.Unmarshal(params.Meta[metadataPrefix+"protocolVersion"], &version) != nil || version == "" ||
+		!headerMatches(headers, "Mcp-Protocol-Version", version) || !headerMatches(headers, "Mcp-Method", method) {
+		return "", false
+	}
+	if method != "tools/call" {
+		return version, len(headers.Values("Mcp-Name")) == 0
+	}
+	name := headers.Get("Mcp-Name")
+	if strings.HasPrefix(name, "=?base64?") && strings.HasSuffix(name, "?=") {
+		decoded, err := base64.StdEncoding.Strict().DecodeString(name[len("=?base64?") : len(name)-len("?=")])
+		if err != nil {
+			return "", false
+		}
+		name = string(decoded)
+	}
+	return version, params.Name != "" && len(headers.Values("Mcp-Name")) == 1 && name == params.Name
+}
+
+func headerMatches(headers http.Header, key, value string) bool {
+	return len(headers.Values(key)) == 1 && headers.Get(key) == value
+}
+
+func writeHTTPReply(w http.ResponseWriter, status int, response reply) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(encodeReply(response))
+}
