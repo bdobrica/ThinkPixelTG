@@ -182,3 +182,147 @@ ConfigMap, operator policy override and SSH listeners. The standing TG
 Deployment and PostgreSQL StatefulSet each reported one Ready replica. An
 independent GitHub API query after cleanup found exactly one matching suite
 canary, comment `8182285115`.
+
+## Rerun after the AR completion fix
+
+The rerun used the existing pinned TG and Kata guest images and the rebuilt
+AR controller at `53074b5`. AR change `b5cec4e` preserves line breaks and
+tabs in visible assistant text. Both turns were asked for multiline results.
+
+The first rerun, AG Run `01a2c1a5-f6eb-71a0-8786-e4ef362cf70b`, returned
+multiline assistant output, completed, and produced signed AR checkpoint
+`01a2c1a7-8389-7c03-a714-8b29e17da0d8`. Its GitHub read reached AG and TG
+persisted allow decision `01a2c1a7-51d9-7240-b6b5-0a16350f8dad`, but Codex
+reported that the MCP transport was unavailable. The relay recorded no
+GitHub request for that invocation. GitHub and the relay reservation confirmed zero
+continuation canary effects. A disposable pod on TG's node then verified the
+same relay transport and scratch GitHub read in 0.59 seconds.
+
+The next Run `01a2c1aa-d11d-7646-94c7-ece60bd47fe2` completed and produced
+signed checkpoint `01a2c1ac-43b8-764e-a72b-09f4a1af1812`. TG invocation
+`01a2c1ac-14e6-74c7-97f9-315a64acb93e` and AG decision
+`01a2c1ac-2457-7d64-a1a1-1d4a27847438` recorded the allowed canary attempt,
+which Codex reported as ambiguous. The independent GitHub count remained zero
+and the relay's mandatory pre-dispatch reservation was absent. The refreshed
+Kubernetes Secret contained a trailing line feed. Go rejected the resulting
+authorization header before sending a request. The operator reproduced the
+failure with the pinned Go toolchain, received 200 using the raw credential
+through the same relay, and corrected the Secret to contain exactly 43 bytes.
+An in-cluster probe verified those exact bytes from the mounted Secret and
+received GitHub HTTP 200. Run `01a2c1af-a72a-79dc-aa35-6569f8ddc3e4`
+then stopped before sandbox creation when AR lost the LLMGW key mint response.
+AR found the persisted, unused key and revoked it. A scoped mint and revoke
+probe succeeded before the next admission.
+
+Run `01a2c1b3-81df-7bbb-865f-f4f67fe4f2bf` then reached Kata and recorded
+two successful LLMGW responses, but Codex reported failure after starting the
+local review. TG and AG recorded no tool invocation or tool authorization,
+and GitHub still had zero matching continuation canaries. AR revoked the
+scoped model key and released the sandbox.
+
+### Write, checkpoint and restore
+
+The successful write ran in AR Session `01a2c1b6-7752-789d-a909-36b2f57dcaf9`
+under AG Run `01a2c1b7-7709-7428-9a2f-8462246bd841`. Both the AR Execution
+`01a2c1b8-0797-76fa-8e80-489632324aaa` and the AG Run completed. TG invocation
+`01a2c1b8-bc7e-7ec5-98d3-7ea4f35b7a32` matched AG allow decision
+`01a2c1b8-cbee-7f6d-bd47-4128ebe0a2b0` under activation 16. GitHub returned
+201 with request ID `C4A6:17D1:1D76746A:2CF83726:6B33A40B`. The independent
+GitHub API query found exactly one [continuation canary](https://github.com/bdobrica/thinkpixel-tg-demo-scratch-20261229/pull/1#issuecomment-8185104789).
+The relay returned to read-only mode before the continuation.
+
+Codex delivered the comment status and marker `MAPLE-BRIDGE-4830` on separate
+lines. LLMGW served three responses, with 26,578 input and 396 output tokens.
+AR disabled the scoped model key and signed checkpoint
+`01a2c1b8-f1b5-7877-83e3-3cdaa6e84e39` with manifest digest
+`sha256:7b5d5ca7541cc610c639ae92ee08601ac85047f199ccc37a3a1f52050ab113cd`.
+The checkpoint binds Codex thread `01a2c1b8-943c-7da0-833d-7423f0015bb8`.
+AR confirmed the original Sandbox `01a2c1b8-0b2c-7867-ab65-88d27a941798` and
+Pod UID `e4823fed-78a6-4d8f-968f-960fd8729beb` were absent before starting
+offline restore.
+
+The offline restore verified the signed checkpoint, Codex thread and workspace
+under deny-all networking. Its probe Sandbox was removed and the same Session
+returned to `IDLE`. The first continuation admission
+`01a2c1bb-a898-7c26-aba6-5393dc94e207` stopped before Kata materialization
+when AR lost another LLMGW key mint response. The checkpoint and write receipt
+remained available. AR revoked the persisted unused model key. The Session
+entered `DEGRADED` at generation 2 before creating any replacement Pod.
+The resume contract requires `SUSPENDED` and binds this checkpoint's handoff
+to generation 2, which prevents a supported retry as generation 3.
+
+### Closure after the key-mint fix
+
+AR change `717ccbb` gives the single key-mint request up to 25 seconds to
+receive an acknowledgment, bounded by the enclosing Run context. A delayed
+11-second test succeeded with one request and a five-second caller deadline
+still cancelled it. A live scoped mint and revoke succeeded, and the revoked key
+received HTTP 401. The operator approved one additional, distinct closure
+canary for a fresh paired Run.
+
+The first closure admission `01a2c1c3-7d9b-71a5-a350-81fb1b7f35be` timed
+out receiving the AG claim response. AR created no Execution and AG cancelled
+the expired claim. TG recorded no invocation or relay reservation and GitHub
+showed zero matching closure canaries. Before the next admission, a worker
+using AR's identity claimed and started AG Run
+`01a2c1c6-8a58-7a2e-96d7-0ab36f219c2d`, renewed its lease, and completed it.
+
+The closure write ran in AR Session `01a2c1c2-4b95-7e23-8c00-f361f27fb189`
+under AG Run `01a2c1c7-c1e4-7034-944b-410b989b4a84`. AR Execution
+`01a2c1c8-5bdf-75d7-b415-d9c4b6c6c894` and the AG Run completed. TG invocation
+`01a2c1c9-10bb-7e0a-8469-7e0be3b089e1` matched AG allow decision
+`01a2c1c9-203e-7e0a-b846-69f9cfe0b739` under activation 19 and AG's outbox.
+GitHub returned 201 with request ID `C4CA:17AE:17E4109E:2482B653:6B33A83D`.
+An independent GitHub API query confirmed exactly one [closure canary](https://github.com/bdobrica/thinkpixel-tg-demo-scratch-20261229/pull/1#issuecomment-8185565297)
+and one earlier continuation canary. The relay returned to read-only mode.
+
+Codex reported the confirmed comment and marker `MAPLE-BRIDGE-4832` in
+multiline output. AR signed checkpoint `01a2c1c9-6328-783b-979f-7dbbca927a7b`
+and removed Sandbox `01a2c1c8-5feb-70ef-8342-7a1c4830f1d1` and Pod UID
+`e864618f-d0ef-4f8a-a8f2-0725bdaabb4d` before offline restore.
+
+The offline restore verified the signed checkpoint, Codex thread
+`01a2c1c8-f13b-7500-a244-1bda2d6dada0` and Workspace file, then retired its
+probe. AG admitted continuation Run `01a2c1cb-b53b-756b-8653-31955bcc3c06`
+under read-only activation 20. AR launched generation 2 in the same Session
+as Execution `01a2c1cc-2ac8-7cf5-8554-01a35c808e29`. The replacement Kata
+Sandbox `01a2c1cc-2d66-7b75-99b8-a475c8437b1f` used Pod UID
+`eabcec2d-fd8f-4d68-9035-eda67802933f`. The mounted file matched the signed
+Workspace SHA-256 `28830b24aa7d212fa2ba0aabd77ff693f1cdd654df7af3be39bc8145902b4d79`.
+
+The resumed Execution observed `CODEX_COMPLETED` and succeeded. AG recorded
+the second Run as completed. Codex recalled the prior closure marker and
+confirmed comment result in separate lines. The resumed prompt supplied
+neither result. LLMGW served three responses at 28,575 input and 250 output
+tokens. AR disabled the second scoped key and removed the replacement Sandbox
+and Pod. The optional GitHub read in that turn reported MCP transport
+unavailable after TG acquired invocation
+`01a2c1cc-d528-7bef-b771-403c94308276`; no matching GitHub read receipt was
+observed for the resumed turn.
+
+### Supplemental GitHub read and cleanup
+
+A separate Kata Run `01a2c1d0-7ba7-7b93-9fe1-3f5b57a1bcc4` used native
+Codex MCP to call `github.pull.get`. TG invocation
+`01a2c1d1-d263-7e19-9b38-c42fe9f5fbf9` matched AG allow decision
+`01a2c1d1-e476-76cc-a67f-6967bf639015` under activation 20. The relay
+received GitHub HTTP 200 with request ID
+`C4D8:17AE:1800AEF1:24AE668F:6B33AA7B` for PR object `6115648769`. Codex
+reported transport unavailable and TG logged a connector error about nine
+seconds after invocation acquisition. The provider receipt confirms the live
+read reached GitHub. Result delivery to Codex did not complete.
+
+A one-call operator check over direct Streamable HTTP used Run
+`01a2c1d3-6f6c-72e3-ae17-11f15c327cb9`. AG recorded allow decision
+`01a2c1d4-11ea-7131-b079-39d6af05c4f8` for invocation
+`01a2c1d4-0281-7330-826b-3a58eae5df7f`, but returned HTTP 503 at the
+authorization deadline. TG returned a typed service-unavailable result
+before contacting GitHub. AG cancelled the disposable Run after its lease
+expired.
+
+AR released the demo sandboxes and disabled their scoped model keys. TG
+retired the temporary relay, tunnel, Kubernetes Secret and CA projection, and
+the exact Run override. The standing TG and PostgreSQL workloads remained
+Ready. AG restored its five-minute PostgreSQL checkpoint interval with
+durability enabled. The final GitHub API queries found one closure canary and
+one earlier continuation canary, each under its own exact body.

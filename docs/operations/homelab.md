@@ -125,7 +125,9 @@ The operator can keep GitHub CLI credentials on the workstation by running
 `github-relay.py` behind a temporary SSH reverse tunnel. Its HTTPS certificate
 must validate for the configured control-plane IP. Put only its public CA in
 `tg-github-relay-ca` (key `ca.crt`) and its separate random bearer in
-`tg-scratch-github` (key `token`). Set `TPTG_HOMELAB_RELAY=1` for the hook,
+`tg-scratch-github` (key `token`). Store exactly the 43 base64url bearer bytes
+without a trailing newline. The development credential provider reads the
+mounted file byte for byte. Set `TPTG_HOMELAB_RELAY=1` for the hook,
 which permits egress to the relay on `10.10.10.10:54466`. The relay accepts
 only the reviewed scratch PR read by default. For the approved comment proof,
 use a protected, new `--write-marker` path to allow one POST of the exact demo
