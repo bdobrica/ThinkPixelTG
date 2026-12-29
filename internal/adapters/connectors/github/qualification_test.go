@@ -185,3 +185,28 @@ func qualificationTool(t *testing.T, operation string, write bool) domain.ToolVe
 	}
 	return domain.ToolVersionDefinition{ToolID: toolID, Version: version, Risk: risk, SideEffect: write, Retry: retry, Approval: domain.ApprovalPolicy, Description: domain.ReviewedDescription{Title: "GitHub qualification", Description: "Isolated connector qualification", ReviewRef: "CRED-014"}, InputSchema: []byte(`{"type":"object","additionalProperties":false,"required":[` + required + `],"properties":{` + properties + `}}`), OutputSchema: []byte(`{"type":"object"}`), CanonicalProfile: "jcs-v1", Connector: domain.ConnectorBinding{ConnectorType: ConnectorType, Operation: operation, InstanceSelector: "primary"}, CredentialSelector: "github-machine", RetryQualification: "CRED-014", ResourceProjection: domain.ResourceProjectionDefinition{Fields: []domain.ResourceProjectionField{{Name: "pull_number", Pointer: "/pull_number", Required: true, Type: domain.ProjectionNumber}, {Name: "repository", Pointer: "/repository", Required: true, Type: domain.ProjectionString}}}, Metering: domain.MeteringRule{Dimension: "calls", Units: "1", ChargePoint: domain.MeterAtResult, DeduplicationScope: domain.MeterPerLogicalInvocation}, Limits: domain.ToolLimits{RequestBytes: 4096, ResultBytes: 4096, Deadline: time.Second, Concurrency: 1, MaxAttempts: 1}}
 }
+
+func TestGitHubQualifiedRepositoryKeepsConfiguredOwner(t *testing.T) {
+	for _, test := range []struct {
+		repository string
+		wantError  bool
+	}{
+		{repository: "tg"},
+		{repository: "thinkpixel/tg"},
+		{repository: "other/tg", wantError: true},
+		{repository: "thinkpixel/tg/other", wantError: true},
+	} {
+		t.Run(test.repository, func(t *testing.T) {
+			projection := json.RawMessage(fmt.Sprintf(`{"pull_number":17,"repository":%q}`, test.repository))
+			comment := json.RawMessage(fmt.Sprintf(`{"body":"test","pull_number":17,"repository":%q}`, test.repository))
+			readRepo, readNumber, readErr := validateTarget(projection, projection, "thinkpixel")
+			writeRepo, writeNumber, _, writeErr := validateComment(comment, projection, "thinkpixel")
+			if (readErr != nil) != test.wantError || (writeErr != nil) != test.wantError {
+				t.Fatalf("read error = %v, write error = %v", readErr, writeErr)
+			}
+			if !test.wantError && (readRepo != "tg" || writeRepo != "tg" || readNumber != 17 || writeNumber != 17) {
+				t.Fatalf("read = %s/%d, write = %s/%d", readRepo, readNumber, writeRepo, writeNumber)
+			}
+		})
+	}
+}

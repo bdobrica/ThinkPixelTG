@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/bdobrica/ThinkPixelTG/internal/domain"
@@ -56,7 +57,7 @@ func (ledger *InvocationLedger) RecordAuthorization(ctx context.Context, identit
 	if identity.TenantID != ledger.acquirer.tenantID {
 		return domain.NewError(domain.CodeInvalidArgument, "authorization scope does not match the tenant ledger", nil)
 	}
-	contextDigest, err := domain.ParseDigest(decision.ContextDigest)
+	contextDigest, err := domain.ParseDigest(strings.TrimPrefix(decision.ContextDigest, "sha256:"))
 	if err != nil {
 		return domain.NewError(domain.CodeInternal, "authorization context digest is invalid", err)
 	}

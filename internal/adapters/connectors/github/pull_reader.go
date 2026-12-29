@@ -95,7 +95,7 @@ func (connector *PullReader) Execute(ctx context.Context, request ports.Connecto
 	if ctx.Err() != nil {
 		return ports.ConnectorResult{Classification: "cancelled_pre_send"}, nil
 	}
-	repository, pullNumber, err := validateTarget(request.CanonicalArguments, request.ResourceProjection)
+	repository, pullNumber, err := validateTarget(request.CanonicalArguments, request.ResourceProjection, connector.owner)
 	if err != nil {
 		return ports.ConnectorResult{}, err
 	}
@@ -154,7 +154,7 @@ type targetDocument struct {
 	PullNumber json.Number `json:"pull_number"`
 }
 
-func validateTarget(arguments, projection json.RawMessage) (string, int64, error) {
+func validateTarget(arguments, projection json.RawMessage, owner string) (string, int64, error) {
 	if !canonicalDocument(arguments) || !canonicalDocument(projection) {
 		return "", 0, ErrInvalidRequest
 	}
@@ -166,11 +166,22 @@ func validateTarget(arguments, projection json.RawMessage) (string, int64, error
 	if err != nil || argumentTarget != projectedTarget {
 		return "", 0, ErrInvalidRequest
 	}
-	number, err := strconv.ParseInt(argumentTarget.PullNumber.String(), 10, 64)
-	if err != nil || number < 1 || number > int64(^uint32(0)>>1) || !validRepository(argumentTarget.Repository) {
+	return repositoryAndPull(argumentTarget, owner)
+}
+
+func repositoryAndPull(target targetDocument, owner string) (string, int64, error) {
+	repository := target.Repository
+	if qualifiedOwner, name, qualified := strings.Cut(repository, "/"); qualified {
+		if qualifiedOwner != owner {
+			return "", 0, ErrInvalidRequest
+		}
+		repository = name
+	}
+	number, err := strconv.ParseInt(target.PullNumber.String(), 10, 64)
+	if err != nil || number < 1 || number > int64(^uint32(0)>>1) || !validRepository(repository) {
 		return "", 0, ErrInvalidRequest
 	}
-	return argumentTarget.Repository, number, nil
+	return repository, number, nil
 }
 
 func decodeTarget(document json.RawMessage) (targetDocument, error) {

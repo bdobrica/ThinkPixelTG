@@ -2600,6 +2600,12 @@ Exit when failure-injection tests demonstrate no blind duplicate for `non_retrya
 
 ### Phase 9 — MCP compatibility layer
 
+For the suite demo, take the scratch-PR canary and AG Seam B integration from
+Phase 5 directly into MCP-001 through MCP-005. Use the pinned Codex stdio
+transport over a run-scoped local socket. Keep GitHub output inside TG and use
+existing invocation acquisition with recovery disabled. The release work in
+Phases 6–8 and 10–12, and the remote MCP transport, follow the demo.
+
 Implement:
 
 - pinned MCP protocol types/conformance;

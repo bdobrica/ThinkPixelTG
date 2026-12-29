@@ -65,3 +65,29 @@ Conformance covers stateless per-request version/capability metadata, optional
 calls/replay, cancellation, Origin/Host/auth failures, malformed JSON-RPC,
 cross-context continuation replay, size/concurrency limits, approval/ambiguity
 mapping, and credential canaries.
+
+## Codex demo stdio profile
+
+The local demo uses revision `2026-07-28`. Install the connector process and
+the `thinkpixeltg-mcp` bridge under separate operating-system identities and
+give the bridge group access to the run-specific Unix socket. The trusted
+launcher binds the socket to the admitted Run and its worker. Client metadata
+carries protocol details only. `server/discover` advertises the pinned version
+and tools capability. The adapter limits messages to 1 MiB and processes one
+request at a time with a ten-second request deadline.
+
+The demo publishes its reviewed tool version as an MCP name such as
+`github.pull.comment__1.0.0`. The catalog comes from TG's enabled tenant
+exposures filtered to the two compiled demo tools and the socket's authorized
+discovery identity. Lists are private with `ttlMs: 0`. The local input schema
+adds `thinkpixel_tool_call_id` as a required transport extension. The adapter
+removes this field before canonical argument validation. Reuse its value for
+the same intended action, even across a new JSON-RPC exchange.
+
+The demo returns bounded invocation status. A provider-confirmed response
+enters `post_tool`. Provider content stays inside TG pending post-tool controls.
+Replays use the existing invocation acquisition record with recovery disabled.
+`existing: true` means TG reused the existing claim and made no new request to
+GitHub. An ambiguous write requires provider-side inspection before a new
+logical call. The [operator runbook](../operations/github-mcp-demo.md) describes
+the trust boundary and the settings.

@@ -2,6 +2,11 @@
 
 Status: reference connector qualification for `github.pull.comment`; reviewed 2026-09-03
 
+The demo uses an owner-qualified `repository` value so AG can authorize the
+complete GitHub repository and PR. The connector checks the supplied owner
+against its configured destination. Existing repository-name inputs retain
+the configured owner scope.
+
 ## Operation and classification
 
 The connector creates an issue comment on a pull request with

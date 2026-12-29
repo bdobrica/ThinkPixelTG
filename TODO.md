@@ -21,6 +21,14 @@ Unless an item states otherwise, dependencies are the preceding items in the sam
 
 ---
 
+## Current demo track
+
+Continue from Phase 5 with the compiled GitHub canary, TG-to-AG Seam B, and
+MCP-001 through MCP-005 via the local Codex stdio bridge. The bridge carries a
+stable logical call ID and returns the canonical service's bounded status.
+Phases 6–8 and 10–12 and the remaining remote MCP work stay on the release
+track. Use the [scratch PR runbook](docs/operations/github-mcp-demo.md).
+
 ## Phase 0 — Decisions, threat model, and contracts
 
 - [x] GOV-001 Create `docs/`, `docs/adr/`, `docs/contracts/`, `docs/security/`, `docs/operations/`, and `docs/architecture/`; add an ADR template covering status, context, decision, alternatives, consequences, security, operations, compatibility, and references. — completed 2026-08-22, commit 21eba26, evidence: `git diff --check`; `docs/adr/0000-template.md`; documentation directory indexes

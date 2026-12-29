@@ -37,6 +37,15 @@ JSON. `X-Request-ID`, response `request_id`, and a locally calculated governed
 context digest provide transport and payload correlation. Adapter failures never
 produce an allow decision.
 
+For AG Seam B, set the full HTTPS URL to `/v1/trusted/tools/authorize` and
+install the gateway's client certificate and AG's server CA. Use the AG policy
+channel as the profile and the active activation number as the policy version.
+The governed subject is the Run initiator and the workload ID is the AG worker
+principal holding the current lease. TG retains the deployed request media type
+spelling. It accepts both the quoted Seam B response profile and the exact older
+unquoted response profile. TG verifies the wire context digest as `sha256:<hex>` and stores its
+32-byte value in the authorization ledger.
+
 Stable initial reason codes include `allowed`, `policy_denied`, `run_inactive`,
 `agent_version_denied`, `tool_denied`, `resource_denied`, `budget_exhausted`,
 `approval_required`, `revoked`, `decision_stale`, `dependency_unavailable`, and

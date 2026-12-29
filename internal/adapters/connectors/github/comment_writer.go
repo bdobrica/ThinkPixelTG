@@ -54,7 +54,7 @@ func (connector *CommentWriter) Execute(ctx context.Context, request ports.Conne
 	if ctx.Err() != nil {
 		return ports.ConnectorResult{Classification: "cancelled_pre_send"}, nil
 	}
-	repository, pullNumber, body, err := validateComment(request.CanonicalArguments, request.ResourceProjection)
+	repository, pullNumber, body, err := validateComment(request.CanonicalArguments, request.ResourceProjection, connector.owner)
 	if err != nil {
 		return ports.ConnectorResult{}, err
 	}
@@ -117,7 +117,7 @@ type commentArguments struct {
 	Body       string      `json:"body"`
 }
 
-func validateComment(arguments, projection json.RawMessage) (string, int64, string, error) {
+func validateComment(arguments, projection json.RawMessage, owner string) (string, int64, string, error) {
 	if !canonicalDocument(arguments) || !canonicalDocument(projection) {
 		return "", 0, "", ErrInvalidRequest
 	}
@@ -132,11 +132,11 @@ func validateComment(arguments, projection json.RawMessage) (string, int64, stri
 	if err != nil || comment.Repository != projected.Repository || comment.PullNumber.String() != projected.PullNumber.String() {
 		return "", 0, "", ErrInvalidRequest
 	}
-	number, err := strconv.ParseInt(comment.PullNumber.String(), 10, 64)
-	if err != nil || number < 1 || number > int64(^uint32(0)>>1) || !validRepository(comment.Repository) {
-		return "", 0, "", ErrInvalidRequest
+	repository, number, err := repositoryAndPull(projected, owner)
+	if err != nil {
+		return "", 0, "", err
 	}
-	return comment.Repository, number, comment.Body, nil
+	return repository, number, comment.Body, nil
 }
 
 func classifyCommentStatus(status int) string {

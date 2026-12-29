@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"strings"
@@ -17,7 +18,13 @@ import (
 	"github.com/bdobrica/ThinkPixelTG/internal/ports"
 )
 
-const authorizationMediaType = "application/vnd.thinkpixel.authorization+json;profile=tg.ag.authorization/v1alpha1"
+const (
+	authorizationType            = "application/vnd.thinkpixel.authorization+json"
+	authorizationProfile         = "tg.ag.authorization/v1alpha1"
+	authorizationMediaType       = authorizationType + `;profile="` + authorizationProfile + `"`
+	legacyAuthorizationMediaType = authorizationType + ";profile=" + authorizationProfile
+	SeamBPath                    = "/v1/trusted/tools/authorize"
+)
 
 type AuthorizationConfig struct {
 	Endpoint      string
@@ -154,8 +161,10 @@ func (client *AuthorizationClient) AuthorizeToolInvocation(ctx context.Context, 
 	if err != nil {
 		return ports.AuthorizationDecision{}, fmt.Errorf("create authorization request: %w", err)
 	}
-	request.Header.Set("Content-Type", authorizationMediaType)
-	request.Header.Set("Accept", authorizationMediaType)
+	// Keep the deployed request spelling. Seam B also accepts RFC-compliant
+	// quoting and returns the quoted profile in its responses.
+	request.Header.Set("Content-Type", legacyAuthorizationMediaType)
+	request.Header.Set("Accept", legacyAuthorizationMediaType)
 	request.Header.Set("X-Request-ID", input.RequestID)
 	response, err := client.client.Do(request)
 	if err != nil {
@@ -165,11 +174,17 @@ func (client *AuthorizationClient) AuthorizeToolInvocation(ctx context.Context, 
 	if response.StatusCode != http.StatusOK {
 		return ports.AuthorizationDecision{}, fmt.Errorf("ThinkPixelAG authorization failed with status %d", response.StatusCode)
 	}
-	if !strings.HasPrefix(response.Header.Get("Content-Type"), "application/vnd.thinkpixel.authorization+json") {
+	contentType := response.Header.Get("Content-Type")
+	media, params, parseErr := mime.ParseMediaType(contentType)
+	if contentType != legacyAuthorizationMediaType && (parseErr != nil || media != authorizationType || params["profile"] != authorizationProfile) {
 		return ports.AuthorizationDecision{}, errors.New("ThinkPixelAG returned an unexpected media type")
 	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, client.maxBody+1))
+	if err != nil || int64(len(data)) > client.maxBody {
+		return ports.AuthorizationDecision{}, errors.New("ThinkPixelAG returned oversized or unreadable authorization data")
+	}
 	var output wireResponse
-	decoder := json.NewDecoder(io.LimitReader(response.Body, client.maxBody+1))
+	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&output); err != nil {
 		return ports.AuthorizationDecision{}, errors.New("ThinkPixelAG returned malformed authorization data")
@@ -187,6 +202,9 @@ func (client *AuthorizationClient) AuthorizeToolInvocation(ctx context.Context, 
 		Approval: ports.ApprovalRequirement{Required: output.Approval.Required, Mode: output.Approval.Mode}, EvidenceRef: output.EvidenceRef}
 	if decision.ContextDigest != contextDigest {
 		return ports.AuthorizationDecision{}, errors.New("ThinkPixelAG authorization context correlation mismatch")
+	}
+	if output.Constraints.MaxDurationMS < 0 || output.Constraints.MaxDurationMS > int64((24*time.Hour)/time.Millisecond) {
+		return ports.AuthorizationDecision{}, errors.New("ThinkPixelAG returned an invalid duration bound")
 	}
 	if err := decision.ValidateFor(input); err != nil {
 		return ports.AuthorizationDecision{}, fmt.Errorf("validate ThinkPixelAG decision: %w", err)

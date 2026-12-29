@@ -15,6 +15,7 @@ import (
 	httpadapter "github.com/bdobrica/ThinkPixelTG/internal/adapters/http"
 	postgresadapter "github.com/bdobrica/ThinkPixelTG/internal/adapters/postgres"
 	"github.com/bdobrica/ThinkPixelTG/internal/config"
+	"github.com/bdobrica/ThinkPixelTG/internal/demo"
 	"github.com/bdobrica/ThinkPixelTG/internal/telemetry"
 )
 
@@ -35,6 +36,11 @@ func main() {
 }
 
 func run() error {
+	if len(os.Args) > 1 && os.Args[1] == "demo" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return demo.Run(ctx, os.Args[2:], os.Stdout)
+	}
 	cfg, err := config.Load(os.Args[1:], os.Environ())
 	if err != nil {
 		return fmt.Errorf("configuration: %w", err)

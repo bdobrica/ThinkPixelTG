@@ -111,7 +111,7 @@ func (handler *toolDiscoveryHandler) ServeHTTP(writer http.ResponseWriter, reque
 	}
 	page := openapi.ToolPage{Items: make([]openapi.Tool, 0, end-start)}
 	for _, candidate := range tools[start:end] {
-		tool, projectErr := projectDiscoveryTool(candidate)
+		tool, projectErr := ProjectDiscoveryTool(candidate)
 		if projectErr != nil {
 			writeDiscoveryProblem(writer, request, http.StatusServiceUnavailable, "internal", "Tool discovery is unavailable")
 			return
@@ -163,7 +163,7 @@ func (handler *toolDiscoveryHandler) describe(writer http.ResponseWriter, reques
 		writeDiscoveryProblem(writer, request, http.StatusServiceUnavailable, "internal", "Tool discovery is unavailable")
 		return
 	}
-	tool, err := projectDiscoveryTool(candidate)
+	tool, err := ProjectDiscoveryTool(candidate)
 	if err != nil {
 		writeDiscoveryProblem(writer, request, http.StatusServiceUnavailable, "internal", "Tool discovery is unavailable")
 		return
@@ -320,7 +320,8 @@ type discoveryToolDocument struct {
 	OpenWorldResult *bool                  `json:"open_world_result"`
 }
 
-func projectDiscoveryTool(candidate ports.CatalogToolVersion) (openapi.Tool, error) {
+// ProjectDiscoveryTool returns the public metadata from a reviewed catalog record.
+func ProjectDiscoveryTool(candidate ports.CatalogToolVersion) (openapi.Tool, error) {
 	var document discoveryToolDocument
 	if err := json.Unmarshal(candidate.Definition, &document); err != nil || document.Description == "" || len(document.Description) > 4096 || document.InputSchema == nil || document.OutputSchema == nil || document.SideEffect == nil || document.OpenWorldResult == nil || !oneOf(document.Risk, "read", "bounded_write", "consequential_write", "privileged") || !oneOf(document.RetryClass, "safe", "downstream_idempotency", "gateway_deduplicated", "reconcile_before_retry", "at_least_once_accepted", "non_retryable") || !oneOf(document.Approval, "never", "policy", "always") {
 		return openapi.Tool{}, errors.New("published discovery projection is invalid")
