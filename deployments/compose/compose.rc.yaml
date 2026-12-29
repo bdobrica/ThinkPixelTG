@@ -1,0 +1,71 @@
+name: thinkpixeltg-rc
+
+services:
+  postgres:
+    image: postgres:18.6@sha256:06cad38a5d9f5d24b4d83d86def30795d5e4b757fedbf5281172b576dedcd941
+    environment:
+      POSTGRES_DB: ${TPTG_POSTGRES_DB:-thinkpixeltg}
+      POSTGRES_USER: ${TPTG_POSTGRES_USER:-thinkpixeltg}
+      POSTGRES_PASSWORD: ${TPTG_POSTGRES_PASSWORD:-local-only-postgres-password}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${TPTG_POSTGRES_USER:-thinkpixeltg} -d ${TPTG_POSTGRES_DB:-thinkpixeltg}"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    networks: [backend]
+    restart: unless-stopped
+
+  migrate:
+    image: ${TPTG_IMAGE:-quay.io/bdobrica/thinkpixeltg:v0.1.0-rc.1@sha256:dd1cd3d8055d2f63098b78df9ac601ca53c8a4df4ac8a74d5d0b82ea9db1e091}
+    entrypoint: ["/migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      TPTG_DATABASE_URL: postgres://${TPTG_POSTGRES_USER:-thinkpixeltg}:${TPTG_POSTGRES_PASSWORD:-local-only-postgres-password}@postgres:5432/${TPTG_POSTGRES_DB:-thinkpixeltg}?sslmode=disable
+      TPTG_DATABASE_MIGRATION_READINESS_TIMEOUT: ${TPTG_DATABASE_MIGRATION_READINESS_TIMEOUT:-30s}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    networks: [backend]
+    restart: "no"
+
+  thinkpixeltg:
+    image: ${TPTG_IMAGE:-quay.io/bdobrica/thinkpixeltg:v0.1.0-rc.1@sha256:dd1cd3d8055d2f63098b78df9ac601ca53c8a4df4ac8a74d5d0b82ea9db1e091}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      TPTG_MODE: ${TPTG_MODE:-production}
+      TPTG_HTTP_ADDRESS: :8080
+      TPTG_DATABASE_URL: postgres://${TPTG_POSTGRES_USER:-thinkpixeltg}:${TPTG_POSTGRES_PASSWORD:-local-only-postgres-password}@postgres:5432/${TPTG_POSTGRES_DB:-thinkpixeltg}?sslmode=disable
+      TPTG_TELEMETRY_MODE: ${TPTG_TELEMETRY_MODE:-noop}
+      TPTG_TELEMETRY_LOG_LEVEL: ${TPTG_TELEMETRY_LOG_LEVEL:-info}
+      # Optional: mount a JSON config file and uncomment TPTG_CONFIG_FILE:
+      # TPTG_CONFIG_FILE: /etc/thinkpixeltg/config.json
+    # volumes:
+    #   - ./config.json:/etc/thinkpixeltg/config.json:ro
+    ports:
+      - "127.0.0.1:${TPTG_HTTP_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "/thinkpixeltg", "healthcheck", "http://127.0.0.1:8080/readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    networks: [backend]
+    restart: unless-stopped
+
+networks:
+  backend:
+
+volumes:
+  postgres-data:

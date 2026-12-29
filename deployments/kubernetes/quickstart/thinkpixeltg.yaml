@@ -1,0 +1,264 @@
+# Minimal Kubernetes quickstart for ThinkPixelTG v0.1.0-rc.1.
+#
+# Includes the minimum required dependencies: Namespace, PostgreSQL 18.6,
+# ConfigMap (runtime JSON config), migration Job, and ThinkPixelTG Deployment + Service.
+#
+# Before applying, create the database credentials Secret (never commit real secrets):
+#
+#   kubectl create namespace thinkpixel-tg --dry-run=client -o yaml | kubectl apply -f -
+#   POSTGRES_PASS="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)"
+#   kubectl -n thinkpixel-tg create secret generic thinkpixeltg-db \
+#     --from-literal=postgres-password="$POSTGRES_PASS" \
+#     --from-literal=database-url="postgres://thinkpixeltg:${POSTGRES_PASS}@postgres.thinkpixel-tg.svc.cluster.local:5432/thinkpixeltg?sslmode=disable"
+#   kubectl apply -f deployments/kubernetes/quickstart/thinkpixeltg.yaml
+#
+# For production / homelab installations with separate migration and runtime roles,
+# NetworkPolicies, and Run-bound MCP over HTTPS, see docs/operations/homelab.md.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: thinkpixel-tg
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: thinkpixel-tg
+spec:
+  clusterIP: None
+  selector:
+    app: thinkpixeltg-postgres
+  ports:
+    - name: postgres
+      port: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: thinkpixel-tg
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: thinkpixeltg-postgres
+  template:
+    metadata:
+      labels:
+        app: thinkpixeltg-postgres
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          image: docker.io/library/postgres:18.6@sha256:06cad38a5d9f5d24b4d83d86def30795d5e4b757fedbf5281172b576dedcd941
+          env:
+            - name: POSTGRES_DB
+              value: thinkpixeltg
+            - name: POSTGRES_USER
+              value: thinkpixeltg
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: thinkpixeltg-db
+                  key: postgres-password
+          ports:
+            - name: postgres
+              containerPort: 5432
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          startupProbe:
+            exec:
+              command: [pg_isready, -h, 127.0.0.1, -U, thinkpixeltg, -d, thinkpixeltg]
+            periodSeconds: 2
+            failureThreshold: 45
+          readinessProbe:
+            exec:
+              command: [pg_isready, -h, 127.0.0.1, -U, thinkpixeltg, -d, thinkpixeltg]
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql
+            - name: socket
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: socket
+          emptyDir: {sizeLimit: 16Mi}
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: 1Gi}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: thinkpixeltg-config
+  namespace: thinkpixel-tg
+data:
+  config.json: |
+    {
+      "mode": "production",
+      "http": {
+        "address": ":8080"
+      },
+      "telemetry": {
+        "mode": "noop",
+        "log_level": "info"
+      },
+      "database": {
+        "migration_readiness_timeout": "60s"
+      }
+    }
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: thinkpixeltg-migrate-v0-1-0-rc-1
+  namespace: thinkpixel-tg
+spec:
+  backoffLimit: 4
+  activeDeadlineSeconds: 180
+  template:
+    metadata:
+      labels:
+        app: thinkpixeltg-migrate
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: quay.io/bdobrica/thinkpixeltg:v0.1.0-rc.1@sha256:dd1cd3d8055d2f63098b78df9ac601ca53c8a4df4ac8a74d5d0b82ea9db1e091
+          command: [/migrate]
+          args: [--config, /etc/thinkpixeltg/config.json]
+          env:
+            - name: TPTG_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: thinkpixeltg-db
+                  key: database-url
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 25m, memory: 32Mi}
+            limits: {cpu: 500m, memory: 128Mi}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/thinkpixeltg
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: thinkpixeltg-config
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: thinkpixeltg
+  namespace: thinkpixel-tg
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: thinkpixeltg
+      component: gateway
+  template:
+    metadata:
+      labels:
+        app: thinkpixeltg
+        component: gateway
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: gateway
+          image: quay.io/bdobrica/thinkpixeltg:v0.1.0-rc.1@sha256:dd1cd3d8055d2f63098b78df9ac601ca53c8a4df4ac8a74d5d0b82ea9db1e091
+          args: [--config, /etc/thinkpixeltg/config.json]
+          env:
+            - name: TPTG_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: thinkpixeltg-db
+                  key: database-url
+          ports:
+            - name: http
+              containerPort: 8080
+          startupProbe:
+            httpGet: {path: /livez, port: http}
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /livez, port: http}
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/thinkpixeltg
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: thinkpixeltg-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: thinkpixeltg
+  namespace: thinkpixel-tg
+spec:
+  selector:
+    app: thinkpixeltg
+    component: gateway
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

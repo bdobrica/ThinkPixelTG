@@ -14,12 +14,61 @@ contracts and adapters.
 
 ## Status
 
-**Phases 0–3 are complete.** See [TODO.md](TODO.md) for the current delivery
-ledger and [phase evidence](docs/README.md) for the gates that were actually
-verified. Interfaces for later phases remain target contracts until their
-implementation and tests land.
+**Phases 0–5 and end-to-end homelab suite qualification are complete.** The
+current multi-arch (`linux/amd64`, `linux/arm64`) release candidate image is
+published at:
+
+```text
+quay.io/bdobrica/thinkpixeltg:v0.1.0-rc.1@sha256:dd1cd3d8055d2f63098b78df9ac601ca53c8a4df4ac8a74d5d0b82ea9db1e091
+```
+
+See [TODO.md](TODO.md) for the delivery ledger, [phase evidence](docs/README.md)
+for verified gates, and [homelab deployment evidence](docs/homelab-deployment-evidence.md)
+for the integrated ThinkPixel suite run. Remaining phases (guardrails,
+approvals, reconciliation, and full RC closure) stay tracked in [TODO.md](TODO.md).
 
 ## Quick start
+
+### Run the release candidate with Docker Compose
+
+[deployments/compose/compose.rc.yaml](deployments/compose/compose.rc.yaml)
+starts PostgreSQL 18.6, runs `/migrate`, and launches `thinkpixeltg` from the
+published `v0.1.0-rc.1` image:
+
+```sh
+TPTG_POSTGRES_PASSWORD="$(openssl rand -hex 16)" \
+  docker compose -f deployments/compose/compose.rc.yaml up --detach --wait
+
+curl -s http://127.0.0.1:8080/livez
+curl -s http://127.0.0.1:8080/readyz
+```
+
+Tear down with `docker compose -f deployments/compose/compose.rc.yaml down --volumes`.
+
+### Deploy the release candidate on Kubernetes
+
+[deployments/kubernetes/quickstart/thinkpixeltg.yaml](deployments/kubernetes/quickstart/thinkpixeltg.yaml)
+provides a minimal single-file manifest with PostgreSQL 18.6, a JSON
+configuration `ConfigMap`, a migration `Job`, and the hardened `thinkpixeltg`
+`Deployment` and `Service`. Create the database secret first, then apply:
+
+```sh
+kubectl create namespace thinkpixel-tg --dry-run=client -o yaml | kubectl apply -f -
+POSTGRES_PASS="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)"
+kubectl -n thinkpixel-tg create secret generic thinkpixeltg-db \
+  --from-literal=postgres-password="$POSTGRES_PASS" \
+  --from-literal=database-url="postgres://thinkpixeltg:${POSTGRES_PASS}@postgres.thinkpixel-tg.svc.cluster.local:5432/thinkpixeltg?sslmode=disable"
+kubectl apply -f deployments/kubernetes/quickstart/thinkpixeltg.yaml
+kubectl -n thinkpixel-tg rollout status deployment/thinkpixeltg --timeout=180s
+```
+
+All runtime parameters are configurable through either a JSON configuration file
+(`--config` / `TPTG_CONFIG_FILE`) or `TPTG_*` environment variables; see
+[runtime configuration](docs/operations/configuration.md). For least-privilege
+PostgreSQL roles, NetworkPolicies, and Run-bound MCP over HTTPS, see the
+[homelab deployment guide](docs/operations/homelab.md).
+
+### Build and verify from source
 
 Requirements and pinned tooling are documented in
 [development dependencies](docs/development/dependencies.md).
@@ -29,10 +78,8 @@ make build
 make test
 ```
 
-Start the local PostgreSQL environment with `make compose-up`; optional local
-services and ports are described in the
-[Compose guide](deployments/compose/README.md). Run the repository's aggregate
-local/CI gate with:
+Start local development dependencies with `make compose-up` (see the
+[Compose guide](deployments/compose/README.md)), or run the aggregate gate with:
 
 ```sh
 make verify
