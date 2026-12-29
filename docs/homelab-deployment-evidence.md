@@ -373,3 +373,65 @@ while the new candidate ran in the scoped qualification Pod.
 In a clean checkout, lint, vet, generation checks, Go tests, race tests,
 and conformance checks passed. The aggregate gate failed at the vulnerability
 scan on advisories for the existing toolchain and dependency versions.
+
+## Full suite qualification on the standard candidate
+
+On 2026-12-29, two governed Runs completed in the same artifact-backed AR
+Session `01a2c22e-9dc7-7731-b3b6-5d65152aea94` on ARM64 Kata. Both used the
+standard TG OCI image above and the same approved AR manifest
+`sha256:918ce9f4d571fcc90ccd1fca84751d1cf3d228ad5b95630e55fe1506cd29ccc3`.
+The guest used the bundled MCP bridge and scoped LLMGW credentials.
+The external relay verified TG's projected Kubernetes identity and held the
+GitHub credential on the operator workstation.
+
+TG used a 50-second MCP budget, a 25-second Seam B transport budget, and
+two published GitHub tool versions with 25-second requested deadlines.
+AG retained the five-second write-decision validity. A direct Kubernetes
+TokenReview through the same authenticated operator connection reduced
+relay credential verification from about 3.1 seconds to 0.31 seconds.
+A read-only TLS relay preflight then completed in 0.95 seconds.
+The qualification used the existing local-path claims. AG admitted the
+continuation after its scheduled PostgreSQL checkpoint completed.
+TG temporarily spaced its disk checkpoints with all durability settings
+enabled and restored the original five-minute interval after the pair.
+
+| Operation | AG Run | AR Execution | TG invocation | AG decision |
+|---|---|---|---|---|
+| `github.pull.comment@1.0.1` | `01a2c230-b370-7083-aee2-1f93a94707a0` | `01a2c231-390b-71cb-88fe-8b48a5e12858` | `01a2c232-02c9-774d-8a11-17e646282514` | `01a2c232-2518-7098-931b-e6c7ea812f29` |
+| `github.pull.get@1.0.1` | `01a2c236-132b-772d-9585-f667eb22f1a3` | `01a2c236-6fd7-72ed-a2c7-ab53c5e4658c` | `01a2c237-6e18-7552-871b-081c0a7ebd5d` | `01a2c237-83d5-7e70-8ad1-7bac624f01a8` |
+
+AG authorized the comment under exact Run-scoped signed policy epoch 23,
+then activated read-only epoch 24 before admitting the continuation.
+TG and AG stored matching authorization evidence and outbox records for both
+invocations. The relay recorded GitHub HTTP 201, request
+`C4AA:132FBA:1FEC1066:30B30202:6B33C31C`, and the operator independently
+confirmed exactly one instance of the newly authorized canary body.
+[GitHub comment](https://github.com/bdobrica/thinkpixel-tg-demo-scratch-20261229/pull/1#issuecomment-8188709025)
+
+AR persisted signed checkpoint `01a2c232-4d02-7572-b809-7fec318b7df9` and
+verified that the original Kata Pod `b24f37de-1c12-4dcc-8a02-f5f5b984a8d3`
+was gone. It restored the checkpoint offline and launched the next Execution
+on new Pod `c2858c62-66f6-40f9-9829-676775f3ed5f` in the same Session.
+The continuation's relay observed GitHub HTTP 200, request
+`C4D4:1ECFC:1FA461E7:3062BEE2:6B33C480`, for PR object `6115648769`.
+
+Codex received `post_tool` with `isError: false` for both operations.
+Both Executions terminated `CODEX_COMPLETED / SUCCEEDED` and both AG Runs
+recorded `COMPLETED`. Seven scoped `gpt-6-luna` Responses requests returned
+HTTP 200 through LLMGW. The continuation recalled the comment result and
+exact prior marker without receiving the marker again, on the same Codex thread
+`01a2c231-dda5-7243-980d-c2f2a0ae46b2`. AR independently matched the restored
+Workspace file digest in the checkpoint and both live Kata Pods. The Workspace
+was a single vetted artifact, and the final reply omitted the optional
+repository finding.
+
+The operator verified that both Run gateways and all disposable Kata compute
+were gone, both scoped model keys were disabled, and the final exact canary
+count was still one. The write reservation was consumed. The Run-specific
+policy override, temporary relay, and write tool exposure were retired. TG restored the previous
+relay trust and PostgreSQL checkpoint interval. The scoped candidate served
+both Runs, and the standing TG deployment remained Ready on its prior image.
+
+Use the [homelab procedure](operations/homelab.md#connect-a-governed-ar-attempt)
+and the [scratch PR qualification](operations/github-mcp-demo.md) to reproduce
+the TG side of the scenario.
