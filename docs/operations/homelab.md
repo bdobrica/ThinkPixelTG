@@ -56,7 +56,8 @@ schema. Set the socket path to `/run/tg/socket/run.sock`, the credential referen
 to `file:/var/run/tg-github/token`, and the AG endpoint to
 `https://thinkpixelag.thinkpixel-ag.svc.cluster.local:8443/v1/trusted/tools/authorize`.
 Use the Run’s active lease, resolved agent identity and current policy activation.
-Provision the `tg-seam-b` Secret with `ca.crt`, `tls.crt` and `tls.key`. Give the
+Provision the `tg-seam-b` Secret with `tls.crt` and `tls.key` and put the AG
+server trust root in the `ag-server-ca` ConfigMap under `ca.crt`. Give the
 client certificate a URI SAN mapped to AG’s `trusted-tool-authorizer` role. The
 GitHub token is optional for the authorization smoke. A live provider check needs
 the scratch-only `tg-scratch-github` Secret with key `token` and a network path to

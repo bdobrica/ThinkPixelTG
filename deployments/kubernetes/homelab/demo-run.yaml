@@ -97,9 +97,18 @@ spec:
       configMap:
         name: tg-demo-run
     - name: seam-b
-      secret:
-        secretName: tg-seam-b
+      projected:
         defaultMode: 0440
+        sources:
+          - secret:
+              name: tg-seam-b
+              items:
+                - {key: tls.crt, path: tls.crt}
+                - {key: tls.key, path: tls.key}
+          - configMap:
+              name: ag-server-ca
+              items:
+                - {key: ca.crt, path: ca.crt}
     - name: github
       secret:
         secretName: tg-scratch-github

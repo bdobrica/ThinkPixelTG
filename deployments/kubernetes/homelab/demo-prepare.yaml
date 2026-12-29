@@ -4,7 +4,7 @@ metadata:
   name: tg-demo-prepare-RUN_REVISION
   namespace: thinkpixel-tg
 spec:
-  backoffLimit: 0
+  backoffLimit: 2
   activeDeadlineSeconds: 120
   template:
     metadata:
