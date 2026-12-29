@@ -341,3 +341,35 @@ invocations, authorization decisions, audit events and outbox messages. The
 external connector fixture received one GET and one POST and returned HTTP
 200 and 201. Repeating the same comment call returned `existing: true` with
 no second POST. AG and GitHub were external fixtures for this qualification.
+
+## Standard candidate live read
+
+The amd64 and arm64 OCI index published from TG `af3784b` is
+`quay.io/bdobrica/thinkpixeltg@sha256:25a47b079ea84982f225b76f4bf3fe4cba39b840d0437687836aeff36c836560`.
+The homelab used the standard `thinkpixeltg` command with Run configuration and
+the bundled bridge in the standard AR Kata guest. Kubernetes recovered from an
+initial refusal by restarting the same image. The gateway loaded a 50-second
+MCP dispatch budget and a 25-second Seam B transport budget at startup.
+
+- AG Run `01a2c217-b5fd-74d9-9ee3-2c675665259c` completed under signed
+  read-only activation 21.
+- TG invocation `01a2c219-1724-7348-a8d7-9a045f84ba52` called
+  `github.pull.get@1.0.1`. AG allow `01a2c219-26b2-738f-b122-ed8000c38638`
+  returned in 8.539 seconds. Both services retained matching decision evidence
+  and outbox records.
+- The provider relay authenticated TG's projected Kubernetes identity and
+  recorded GitHub GET HTTP 200, request `C4C5:1803:1B017F87:293F3BA0:6B33BCC8`,
+  PR object `6115648769`.
+- Codex received `post_tool` through the MCP bridge. AR Execution
+  `01a2c218-2b64-7743-8cb7-613f5b1eb86f` reported `CODEX_COMPLETED / SUCCEEDED`.
+  The live qualification was read-only.
+
+TG returned its MCP HTTP response about 22.522 seconds after creating the
+invocation. The Run gateway resources, Kata Sandbox and Pod, and temporary
+relay had been removed at closeout. AR verified the scoped LLMGW key was
+disabled. The standing TG Deployment continued serving its existing image
+while the new candidate ran in the scoped qualification Pod.
+
+In a clean checkout, lint, vet, generation checks, Go tests, race tests,
+and conformance checks passed. The aggregate gate failed at the vulnerability
+scan on advisories for the existing toolchain and dependency versions.
