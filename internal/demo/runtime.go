@@ -135,7 +135,7 @@ func (cfg settings) authorizer() (ports.Authorizer, string, string, error) {
 		MinVersion: tls.VersionTLS12, RootCAs: roots, Certificates: []tls.Certificate{cert},
 	}}
 	client, err := thinkpixelag.NewAuthorizationClient(thinkpixelag.AuthorizationConfig{
-		Endpoint: seam.Endpoint, Client: &http.Client{Transport: transport}, Timeout: 3 * time.Second,
+		Endpoint: seam.Endpoint, Client: &http.Client{Transport: transport}, Timeout: 5 * time.Second,
 	})
 	return client, seam.PolicyProfile, seam.PolicyVersion, err
 }
