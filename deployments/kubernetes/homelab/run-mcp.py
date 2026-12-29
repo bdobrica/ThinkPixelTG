@@ -21,6 +21,8 @@ NAME = "tg-demo-run"
 HOST = "thinkpixeltg-mcp.thinkpixel-tg.svc.cluster.local:8443"
 RELAY = "https://10.10.10.10:54466"
 IMAGE = re.compile(r"quay.io/bdobrica/thinkpixeltg@sha256:[0-9a-f]{64}")
+AG_URL = "https://thinkpixelag.thinkpixel-ag.svc.cluster.local:8443/v1/trusted/tools/authorize"
+CURL_IMAGE = "docker.io/curlimages/curl:8.20.0@sha256:b3f1fb2a51d923260350d21b8654bbc607164a987e2f7c84a0ac199a67df812a"
 SSH = [
     "ssh", "-F", "/dev/null", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8",
     "-o", "StrictHostKeyChecking=yes", "-i", str(Path.home() / ".ssh/id_k3spi"),
@@ -95,7 +97,7 @@ def resources(binding, labels, image, token, use_relay):
         "github_repository": "thinkpixel-tg-demo-scratch-20261229", "github_pull_number": 1,
         "github_credential_ref": "file:/var/run/tg-github/token",
         "seam_b": {
-            "endpoint": "https://thinkpixelag.thinkpixel-ag.svc.cluster.local:8443/v1/trusted/tools/authorize",
+            "endpoint": AG_URL,
             "ca_file": "/var/run/tg-seam-b/ca.crt", "client_cert_file": "/var/run/tg-seam-b/tls.crt",
             "client_key_file": "/var/run/tg-seam-b/tls.key", "policy_profile": "stable",
             "policy_version": activation,
@@ -140,7 +142,25 @@ def resources(binding, labels, image, token, use_relay):
     pod = json.loads(kubectl("create", "--dry-run=client", "-f", "-", "-o", "json", data=pod_yaml.encode()))
     pod["metadata"]["labels"].update(labels, **{"mcp-profile": "https"})
     pod["spec"]["activeDeadlineSeconds"] = 300
+    node = kubectl("get", "pod/postgres-0", "-o", "jsonpath={.spec.nodeName}").decode().strip()
+    if not re.fullmatch(r"[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?", node):
+        raise ValueError("TG database node is unavailable")
+    pod["spec"]["nodeSelector"] = {"kubernetes.io/hostname": node}
     gateway = pod["spec"]["containers"][0]
+    pod["spec"]["initContainers"].append({
+        "name": "check-ag-listener", "image": CURL_IMAGE,
+        "command": ["sh", "-ec", """
+            while :; do
+                status=$(curl --silent --head --connect-timeout 2 --max-time 4 --cacert /var/run/tg-seam-b/ca.crt \
+                    --cert /var/run/tg-seam-b/tls.crt --key /var/run/tg-seam-b/tls.key \
+                    --output /dev/null --write-out '%{http_code}' "$1") || status=
+                case "$status" in 404|405) exit 0;; esac
+                sleep 1
+            done
+        """, "check-ag-listener", AG_URL],
+        "securityContext": gateway["securityContext"],
+        "volumeMounts": [part for part in gateway["volumeMounts"] if part["name"] == "seam-b"],
+    })
     gateway["readinessProbe"] = {"tcpSocket": {"port": 8443}, "periodSeconds": 2, "timeoutSeconds": 1}
     if not use_relay:
         gateway["volumeMounts"] = [part for part in gateway["volumeMounts"] if part["name"] != "github-relay-ca"]

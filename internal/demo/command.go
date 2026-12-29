@@ -65,6 +65,7 @@ func Run(ctx context.Context, args []string, output io.Writer) error {
 	if args[0] == "serve" {
 		tools := mcp.Tools{Discovery: discovery, Calls: calls, Identity: catalog.identity}
 		if cfg.MCPHTTP != nil {
+			tools.Calls = observedCalls{next: calls}
 			return serveHTTPS(ctx, *cfg.MCPHTTP, tools)
 		}
 		return serveSocket(ctx, cfg.Socket, tools)

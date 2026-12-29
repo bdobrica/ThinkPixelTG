@@ -95,7 +95,9 @@ The trusted AR launcher invokes `run-mcp.py` after claiming the AG Run and
 reserving the Attempt. Pass the Run, Attempt, tenant, subject, agent, approved
 version digest, worker, active policy version and deadline on standard input.
 Set `TPTG_HOMELAB_IMAGE` to the immutable TG image reference. The hook installs
-the Run configuration and exact Attempt ingress policy, waits for TG readiness,
+the Run configuration and exact Attempt ingress policy. It places the Run pod
+on the TG database node and waits for verified mTLS to AG's trusted listener
+before accepting Codex connections. The hook waits for TG readiness
 and returns the bearer on its protected standard output. Give it only to Codex
 in the fenced START as `THINKPIXEL_TG_MCP_TOKEN`. Include the compiled
 `thinkpixeltg-mcp` binary in the pinned guest image and configure Codex using

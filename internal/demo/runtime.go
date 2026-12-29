@@ -357,6 +357,9 @@ func buildServices(pool *postgres.Pool, cfg settings, catalog demoCatalog, execu
 		return nil, nil, err
 	}
 	repository, _ := json.Marshal(cfg.qualifiedRepository())
+	if cfg.MCPHTTP != nil {
+		peer = observedAuthorization{next: peer}
+	}
 	authorizer := scratchAuthorization{next: peer, resources: []string{
 		fmt.Sprintf("pull_number:%d", cfg.PullNumber), "repository:" + string(repository),
 	}}
