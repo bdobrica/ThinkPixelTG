@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -40,11 +41,12 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("configuration: %w", err)
 	}
-	logger := telemetry.NewLogger(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	logger := telemetry.NewLogger(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: parseLogLevel(cfg.Telemetry.LogLevel)}))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	observability, err := telemetry.Bootstrap(ctx, telemetry.BootstrapConfig{
-		ServiceName: "thinkpixeltg", ServiceVersion: version, TraceMode: telemetry.TraceMode(cfg.Telemetry.Mode), OTLPEndpoint: cfg.Telemetry.Endpoint,
+		ServiceName: cfg.Telemetry.ServiceName, ServiceVersion: version, TraceMode: telemetry.TraceMode(cfg.Telemetry.Mode),
+		OTLPEndpoint: cfg.Telemetry.Endpoint, OTLPInsecure: cfg.Telemetry.OTLPInsecure,
 	})
 	if err != nil {
 		return fmt.Errorf("telemetry: %w", err)
@@ -98,6 +100,19 @@ func run() error {
 	}
 	_ = telemetry.LogEvent(context.Background(), logger, slog.LevelInfo, "service.stopped")
 	return nil
+}
+
+func parseLogLevel(level string) slog.Level {
+	switch strings.ToLower(level) {
+	case "debug":
+		return slog.LevelDebug
+	case "warn":
+		return slog.LevelWarn
+	case "error":
+		return slog.LevelError
+	default:
+		return slog.LevelInfo
+	}
 }
 
 func healthcheck(url string) {

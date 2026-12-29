@@ -24,6 +24,8 @@ func (duration *Duration) UnmarshalJSON(data []byte) error {
 }
 
 type MCP struct {
+	Endpoint       string   `json:"endpoint"`
+	CAFile         string   `json:"ca_file"`
 	RequestTimeout Duration `json:"request_timeout"`
 	FramingTimeout Duration `json:"framing_timeout"`
 	SetupTimeout   Duration `json:"setup_timeout"`
@@ -34,13 +36,16 @@ func (cfg MCP) ResponseTimeout() time.Duration {
 }
 
 type Authorization struct {
-	Timeout Duration `json:"timeout"`
+	Timeout      Duration `json:"timeout"`
+	MaxBodyBytes int64    `json:"max_body_bytes"`
 }
 
 type Downstream struct {
 	RequestTimeout        Duration `json:"request_timeout"`
 	ConnectTimeout        Duration `json:"connect_timeout"`
 	ResponseHeaderTimeout Duration `json:"response_header_timeout"`
+	MaxResponseBodyBytes  int64    `json:"max_response_body_bytes"`
+	MaxConnectionsPerHost int      `json:"max_connections_per_host"`
 }
 
 // RunGateway binds an HTTPS gateway to the identity and limits installed by a
@@ -121,6 +126,15 @@ func (cfg Config) validateBudgets() error {
 	}
 	if cfg.Downstream.ConnectTimeout > cfg.Downstream.RequestTimeout || cfg.Downstream.ResponseHeaderTimeout > cfg.Downstream.RequestTimeout {
 		return errors.New("outbound connect and response header timeouts must fit the downstream request timeout")
+	}
+	if cfg.Authorization.MaxBodyBytes < 1024 || cfg.Authorization.MaxBodyBytes > 4<<20 {
+		return errors.New("authorization max body bytes must be between 1024 and 4194304")
+	}
+	if cfg.Downstream.MaxResponseBodyBytes < 1024 || cfg.Downstream.MaxResponseBodyBytes > 4<<20 {
+		return errors.New("downstream max response body bytes must be between 1024 and 4194304")
+	}
+	if cfg.Downstream.MaxConnectionsPerHost < 1 || cfg.Downstream.MaxConnectionsPerHost > 250 {
+		return errors.New("downstream max connections per host must be between 1 and 250")
 	}
 	if cfg.RunGateway != nil && (strings.TrimSpace(cfg.Database.URL) == "" ||
 		cfg.MCP.RequestTimeout < cfg.Authorization.Timeout+cfg.Downstream.RequestTimeout) {

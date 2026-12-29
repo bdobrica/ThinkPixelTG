@@ -70,7 +70,7 @@ func newGitHubExecution(cfg config.Config, identity ports.InvocationIdentity, to
 		AllowedSchemes: []string{"https"}, AllowedHosts: []string{target.Hostname()}, AllowedPorts: []uint16{uint16(port)},
 		AllowedRequestHeaders: []string{"Authorization", "Accept", "Content-Type", "User-Agent"},
 		RequestTimeout:        time.Duration(cfg.Downstream.RequestTimeout), ConnectTimeout: time.Duration(cfg.Downstream.ConnectTimeout),
-		ResponseHeaderTimeout: time.Duration(cfg.Downstream.ResponseHeaderTimeout), MaxResponseBodyBytes: 64 << 10, MaxConnectionsPerHost: 2,
+		ResponseHeaderTimeout: time.Duration(cfg.Downstream.ResponseHeaderTimeout), MaxResponseBodyBytes: cfg.Downstream.MaxResponseBodyBytes, MaxConnectionsPerHost: cfg.Downstream.MaxConnectionsPerHost,
 	}
 	if settings.AllowPrivateAddress {
 		address, err := netip.ParseAddr(target.Hostname())

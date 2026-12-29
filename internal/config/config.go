@@ -33,19 +33,23 @@ type Config struct {
 }
 
 type HTTP struct {
-	Address           string
-	ReadHeaderTimeout time.Duration
-	ReadTimeout       time.Duration
-	WriteTimeout      time.Duration
-	IdleTimeout       time.Duration
-	ShutdownTimeout   time.Duration
-	MaxHeaderBytes    int
-	MaxBodyBytes      int64
+	Address               string
+	ReadHeaderTimeout     time.Duration
+	ReadTimeout           time.Duration
+	WriteTimeout          time.Duration
+	IdleTimeout           time.Duration
+	ShutdownTimeout       time.Duration
+	MaxHeaderBytes        int
+	MaxBodyBytes          int64
+	MaxConcurrentRequests int
 }
 
 type Telemetry struct {
-	Mode     string
-	Endpoint string
+	Mode         string
+	Endpoint     string
+	OTLPInsecure bool
+	ServiceName  string
+	LogLevel     string
 }
 
 type Database struct {
@@ -77,19 +81,23 @@ type fileConfig struct {
 }
 
 type fileHTTP struct {
-	Address           *string `json:"address"`
-	ReadHeaderTimeout *string `json:"read_header_timeout"`
-	ReadTimeout       *string `json:"read_timeout"`
-	WriteTimeout      *string `json:"write_timeout"`
-	IdleTimeout       *string `json:"idle_timeout"`
-	ShutdownTimeout   *string `json:"shutdown_timeout"`
-	MaxHeaderBytes    *int    `json:"max_header_bytes"`
-	MaxBodyBytes      *int64  `json:"max_body_bytes"`
+	Address               *string `json:"address"`
+	ReadHeaderTimeout     *string `json:"read_header_timeout"`
+	ReadTimeout           *string `json:"read_timeout"`
+	WriteTimeout          *string `json:"write_timeout"`
+	IdleTimeout           *string `json:"idle_timeout"`
+	ShutdownTimeout       *string `json:"shutdown_timeout"`
+	MaxHeaderBytes        *int    `json:"max_header_bytes"`
+	MaxBodyBytes          *int64  `json:"max_body_bytes"`
+	MaxConcurrentRequests *int    `json:"max_concurrent_requests"`
 }
 
 type fileTelemetry struct {
-	Mode     *string `json:"mode"`
-	Endpoint *string `json:"endpoint"`
+	Mode         *string `json:"mode"`
+	Endpoint     *string `json:"endpoint"`
+	OTLPInsecure *bool   `json:"otlp_insecure"`
+	ServiceName  *string `json:"service_name"`
+	LogLevel     *string `json:"log_level"`
 }
 
 type fileDatabase struct {
@@ -113,19 +121,20 @@ func Default() Config {
 	return Config{
 		Mode:          ModeDevelopment,
 		MCP:           MCP{RequestTimeout: Duration(10 * time.Second), FramingTimeout: Duration(5 * time.Second), SetupTimeout: Duration(5 * time.Second)},
-		Authorization: Authorization{Timeout: Duration(5 * time.Second)},
-		Downstream:    Downstream{RequestTimeout: Duration(5 * time.Second), ConnectTimeout: Duration(2 * time.Second), ResponseHeaderTimeout: Duration(4 * time.Second)},
+		Authorization: Authorization{Timeout: Duration(5 * time.Second), MaxBodyBytes: 1 << 20},
+		Downstream:    Downstream{RequestTimeout: Duration(5 * time.Second), ConnectTimeout: Duration(2 * time.Second), ResponseHeaderTimeout: Duration(4 * time.Second), MaxResponseBodyBytes: 64 << 10, MaxConnectionsPerHost: 2},
 		HTTP: HTTP{
-			Address:           "127.0.0.1:8080",
-			ReadHeaderTimeout: 5 * time.Second,
-			ReadTimeout:       15 * time.Second,
-			WriteTimeout:      30 * time.Second,
-			IdleTimeout:       60 * time.Second,
-			ShutdownTimeout:   15 * time.Second,
-			MaxHeaderBytes:    1 << 20,
-			MaxBodyBytes:      1 << 20,
+			Address:               "127.0.0.1:8080",
+			ReadHeaderTimeout:     5 * time.Second,
+			ReadTimeout:           15 * time.Second,
+			WriteTimeout:          30 * time.Second,
+			IdleTimeout:           60 * time.Second,
+			ShutdownTimeout:       15 * time.Second,
+			MaxHeaderBytes:        1 << 20,
+			MaxBodyBytes:          1 << 20,
+			MaxConcurrentRequests: 1000,
 		},
-		Telemetry: Telemetry{Mode: "noop"},
+		Telemetry: Telemetry{Mode: "noop", ServiceName: "thinkpixeltg", LogLevel: "info"},
 		Database: Database{
 			MaxConnections: 20, MinConnections: 0,
 			MaxConnectionLifetime: time.Hour, MaxConnectionIdleTime: 30 * time.Minute,
@@ -253,6 +262,9 @@ func (input fileConfig) apply(cfg *Config) error {
 		if input.HTTP.MaxBodyBytes != nil {
 			cfg.HTTP.MaxBodyBytes = *input.HTTP.MaxBodyBytes
 		}
+		if input.HTTP.MaxConcurrentRequests != nil {
+			cfg.HTTP.MaxConcurrentRequests = *input.HTTP.MaxConcurrentRequests
+		}
 		for name, value := range map[string]*string{
 			"read_header_timeout": input.HTTP.ReadHeaderTimeout, "read_timeout": input.HTTP.ReadTimeout,
 			"write_timeout": input.HTTP.WriteTimeout, "idle_timeout": input.HTTP.IdleTimeout,
@@ -285,6 +297,15 @@ func (input fileConfig) apply(cfg *Config) error {
 		}
 		if input.Telemetry.Endpoint != nil {
 			cfg.Telemetry.Endpoint = *input.Telemetry.Endpoint
+		}
+		if input.Telemetry.OTLPInsecure != nil {
+			cfg.Telemetry.OTLPInsecure = *input.Telemetry.OTLPInsecure
+		}
+		if input.Telemetry.ServiceName != nil {
+			cfg.Telemetry.ServiceName = *input.Telemetry.ServiceName
+		}
+		if input.Telemetry.LogLevel != nil {
+			cfg.Telemetry.LogLevel = *input.Telemetry.LogLevel
 		}
 	}
 	if input.Database != nil {
@@ -342,20 +363,44 @@ func (input fileConfig) apply(cfg *Config) error {
 }
 
 var envSetters = map[string]func(*Config, string) error{
-	"TPTG_MODE":                                 func(c *Config, v string) error { c.Mode = Mode(v); return nil },
-	"TPTG_HTTP_ADDRESS":                         func(c *Config, v string) error { c.HTTP.Address = v; return nil },
-	"TPTG_DATABASE_URL":                         func(c *Config, v string) error { c.Database.URL = v; return nil },
-	"TPTG_TELEMETRY_MODE":                       func(c *Config, v string) error { c.Telemetry.Mode = v; return nil },
-	"TPTG_TELEMETRY_ENDPOINT":                   func(c *Config, v string) error { c.Telemetry.Endpoint = v; return nil },
-	"TPTG_CONFIG_FILE":                          func(*Config, string) error { return nil },
-	"TPTG_RUN_GATEWAY":                          setRunGateway,
-	"TPTG_MCP_REQUEST_TIMEOUT":                  runtimeDuration(func(c *Config) *Duration { return &c.MCP.RequestTimeout }),
-	"TPTG_MCP_FRAMING_TIMEOUT":                  runtimeDuration(func(c *Config) *Duration { return &c.MCP.FramingTimeout }),
-	"TPTG_MCP_SETUP_TIMEOUT":                    runtimeDuration(func(c *Config) *Duration { return &c.MCP.SetupTimeout }),
-	"TPTG_AUTHORIZATION_TIMEOUT":                runtimeDuration(func(c *Config) *Duration { return &c.Authorization.Timeout }),
-	"TPTG_DOWNSTREAM_REQUEST_TIMEOUT":           runtimeDuration(func(c *Config) *Duration { return &c.Downstream.RequestTimeout }),
-	"TPTG_DOWNSTREAM_CONNECT_TIMEOUT":           runtimeDuration(func(c *Config) *Duration { return &c.Downstream.ConnectTimeout }),
-	"TPTG_DOWNSTREAM_RESPONSE_HEADER_TIMEOUT":   runtimeDuration(func(c *Config) *Duration { return &c.Downstream.ResponseHeaderTimeout }),
+	"TPTG_MODE":               func(c *Config, v string) error { c.Mode = Mode(v); return nil },
+	"TPTG_HTTP_ADDRESS":       func(c *Config, v string) error { c.HTTP.Address = v; return nil },
+	"TPTG_DATABASE_URL":       func(c *Config, v string) error { c.Database.URL = v; return nil },
+	"TPTG_TELEMETRY_MODE":     func(c *Config, v string) error { c.Telemetry.Mode = v; return nil },
+	"TPTG_TELEMETRY_ENDPOINT": func(c *Config, v string) error { c.Telemetry.Endpoint = v; return nil },
+	"TPTG_TELEMETRY_OTLP_INSECURE": func(c *Config, v string) error {
+		parsed, err := strconv.ParseBool(v)
+		c.Telemetry.OTLPInsecure = parsed
+		return err
+	},
+	"TPTG_TELEMETRY_SERVICE_NAME": func(c *Config, v string) error { c.Telemetry.ServiceName = v; return nil },
+	"TPTG_TELEMETRY_LOG_LEVEL":    func(c *Config, v string) error { c.Telemetry.LogLevel = v; return nil },
+	"TPTG_CONFIG_FILE":            func(*Config, string) error { return nil },
+	"TPTG_RUN_GATEWAY":            setRunGateway,
+	"TPTG_MCP_ENDPOINT":           func(c *Config, v string) error { c.MCP.Endpoint = v; return nil },
+	"TPTG_MCP_CA_FILE":            func(c *Config, v string) error { c.MCP.CAFile = v; return nil },
+	"TPTG_MCP_REQUEST_TIMEOUT":    runtimeDuration(func(c *Config) *Duration { return &c.MCP.RequestTimeout }),
+	"TPTG_MCP_FRAMING_TIMEOUT":    runtimeDuration(func(c *Config) *Duration { return &c.MCP.FramingTimeout }),
+	"TPTG_MCP_SETUP_TIMEOUT":      runtimeDuration(func(c *Config) *Duration { return &c.MCP.SetupTimeout }),
+	"TPTG_AUTHORIZATION_TIMEOUT":  runtimeDuration(func(c *Config) *Duration { return &c.Authorization.Timeout }),
+	"TPTG_AUTHORIZATION_MAX_BODY_BYTES": func(c *Config, v string) error {
+		parsed, err := strconv.ParseInt(v, 10, 64)
+		c.Authorization.MaxBodyBytes = parsed
+		return err
+	},
+	"TPTG_DOWNSTREAM_REQUEST_TIMEOUT":         runtimeDuration(func(c *Config) *Duration { return &c.Downstream.RequestTimeout }),
+	"TPTG_DOWNSTREAM_CONNECT_TIMEOUT":         runtimeDuration(func(c *Config) *Duration { return &c.Downstream.ConnectTimeout }),
+	"TPTG_DOWNSTREAM_RESPONSE_HEADER_TIMEOUT": runtimeDuration(func(c *Config) *Duration { return &c.Downstream.ResponseHeaderTimeout }),
+	"TPTG_DOWNSTREAM_MAX_RESPONSE_BODY_BYTES": func(c *Config, v string) error {
+		parsed, err := strconv.ParseInt(v, 10, 64)
+		c.Downstream.MaxResponseBodyBytes = parsed
+		return err
+	},
+	"TPTG_DOWNSTREAM_MAX_CONNECTIONS_PER_HOST": func(c *Config, v string) error {
+		parsed, err := strconv.Atoi(v)
+		c.Downstream.MaxConnectionsPerHost = parsed
+		return err
+	},
 	"TPTG_DATABASE_MIGRATION_READINESS_TIMEOUT": runtimeDuration(func(c *Config) *Duration { return &c.Database.MigrationReadinessTimeout }),
 	"TPTG_HTTP_READ_HEADER_TIMEOUT":             durationSetter(func(c *Config, v time.Duration) { c.HTTP.ReadHeaderTimeout = v }),
 	"TPTG_HTTP_READ_TIMEOUT":                    durationSetter(func(c *Config, v time.Duration) { c.HTTP.ReadTimeout = v }),
@@ -370,6 +415,11 @@ var envSetters = map[string]func(*Config, string) error{
 	"TPTG_HTTP_MAX_BODY_BYTES": func(c *Config, v string) error {
 		parsed, err := strconv.ParseInt(v, 10, 64)
 		c.HTTP.MaxBodyBytes = parsed
+		return err
+	},
+	"TPTG_HTTP_MAX_CONCURRENT_REQUESTS": func(c *Config, v string) error {
+		parsed, err := strconv.Atoi(v)
+		c.HTTP.MaxConcurrentRequests = parsed
 		return err
 	},
 	"TPTG_DATABASE_MAX_CONNECTIONS": func(c *Config, v string) error {
@@ -479,7 +529,7 @@ func (cfg Config) Validate() error {
 			return fmt.Errorf("http %s timeout must be positive", name)
 		}
 	}
-	if cfg.HTTP.MaxHeaderBytes < 1024 || cfg.HTTP.MaxBodyBytes < 1 || cfg.HTTP.MaxBodyBytes > 1<<20 || cfg.HTTP.WriteTimeout > 30*time.Second {
+	if cfg.HTTP.MaxHeaderBytes < 1024 || cfg.HTTP.MaxBodyBytes < 1 || cfg.HTTP.MaxBodyBytes > 1<<20 || cfg.HTTP.WriteTimeout > 30*time.Second || cfg.HTTP.MaxConcurrentRequests < 1 || cfg.HTTP.MaxConcurrentRequests > 1000 {
 		return errors.New("http limits must be positive and bounded")
 	}
 	if cfg.Telemetry.Mode != "noop" && cfg.Telemetry.Mode != "local" && cfg.Telemetry.Mode != "otlp" {
@@ -487,6 +537,14 @@ func (cfg Config) Validate() error {
 	}
 	if cfg.Telemetry.Mode == "otlp" && strings.TrimSpace(cfg.Telemetry.Endpoint) == "" {
 		return errors.New("OTLP telemetry requires an endpoint")
+	}
+	if strings.TrimSpace(cfg.Telemetry.ServiceName) == "" {
+		return errors.New("telemetry service name is required")
+	}
+	switch strings.ToLower(cfg.Telemetry.LogLevel) {
+	case "debug", "info", "warn", "error":
+	default:
+		return fmt.Errorf("invalid telemetry log level %q", cfg.Telemetry.LogLevel)
 	}
 	if cfg.Database.MinConnections < 0 || cfg.Database.MaxConnections < 1 || cfg.Database.MinConnections > cfg.Database.MaxConnections {
 		return errors.New("database connection limits are invalid")

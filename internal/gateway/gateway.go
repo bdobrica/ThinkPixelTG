@@ -101,7 +101,7 @@ func NewRunHandler(ctx context.Context, cfg config.Config, pool *postgres.Pool) 
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	authorizer, closeAG, err := newAuthorizer(run.SeamB, time.Duration(cfg.Authorization.Timeout))
+	authorizer, closeAG, err := newAuthorizer(run.SeamB, cfg.Authorization)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -122,7 +122,7 @@ func NewRunHandler(ctx context.Context, cfg config.Config, pool *postgres.Pool) 
 	return handler, &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}}, closeConnections, nil
 }
 
-func newAuthorizer(cfg config.SeamB, timeout time.Duration) (ports.Authorizer, func(), error) {
+func newAuthorizer(cfg config.SeamB, auth config.Authorization) (ports.Authorizer, func(), error) {
 	endpoint, err := url.Parse(cfg.Endpoint)
 	policyVersion, versionErr := strconv.ParseUint(cfg.PolicyVersion, 10, 63)
 	if err != nil || endpoint.EscapedPath() != thinkpixelag.SeamBPath || endpoint.ForceQuery ||
@@ -143,7 +143,7 @@ func newAuthorizer(cfg config.SeamB, timeout time.Duration) (ports.Authorizer, f
 		MinVersion: tls.VersionTLS12, RootCAs: roots, Certificates: []tls.Certificate{cert},
 	}}
 	client, err := thinkpixelag.NewAuthorizationClient(thinkpixelag.AuthorizationConfig{
-		Endpoint: cfg.Endpoint, Client: &http.Client{Transport: transport}, Timeout: timeout,
+		Endpoint: cfg.Endpoint, Client: &http.Client{Transport: transport}, Timeout: time.Duration(auth.Timeout), MaxBodyBytes: auth.MaxBodyBytes,
 	})
 	if err != nil {
 		return nil, nil, err

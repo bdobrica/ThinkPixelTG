@@ -104,8 +104,12 @@ func New(options Options) (*Server, error) {
 	mux.Handle("/v1/admin/", adminApplication)
 	mux.Handle("/", authentication(options.Authenticator, options.Application))
 
+	maxConcurrent := options.Config.MaxConcurrentRequests
+	if maxConcurrent == 0 {
+		maxConcurrent = maxConcurrentPublicRequests
+	}
 	handler := stdhttp.Handler(mux)
-	handler = publicRequestLimits(options.Config.MaxBodyBytes, maxConcurrentPublicRequests, handler)
+	handler = publicRequestLimits(options.Config.MaxBodyBytes, maxConcurrent, handler)
 	handler = bodyLimit(options.Config.MaxBodyBytes, handler)
 	handler = requestDeadline(options.Config.WriteTimeout, options.ApplicationTimeout, handler)
 	handler = accessTelemetry(options.Logger, options.Observability, handler)
@@ -125,7 +129,7 @@ func New(options Options) (*Server, error) {
 }
 
 func validateHTTPConfig(cfg config.HTTP) error {
-	if strings.TrimSpace(cfg.Address) == "" || cfg.ReadHeaderTimeout <= 0 || cfg.ReadTimeout <= 0 || cfg.WriteTimeout <= 0 || cfg.WriteTimeout > maxPublicRequestDuration || cfg.IdleTimeout <= 0 || cfg.ShutdownTimeout <= 0 || cfg.MaxHeaderBytes < 1024 || cfg.MaxBodyBytes < 1 || cfg.MaxBodyBytes > maxPublicRequestBytes {
+	if strings.TrimSpace(cfg.Address) == "" || cfg.ReadHeaderTimeout <= 0 || cfg.ReadTimeout <= 0 || cfg.WriteTimeout <= 0 || cfg.WriteTimeout > maxPublicRequestDuration || cfg.IdleTimeout <= 0 || cfg.ShutdownTimeout <= 0 || cfg.MaxHeaderBytes < 1024 || cfg.MaxBodyBytes < 1 || cfg.MaxBodyBytes > maxPublicRequestBytes || cfg.MaxConcurrentRequests < 0 || cfg.MaxConcurrentRequests > maxConcurrentPublicRequests {
 		return errors.New("invalid HTTP server limits")
 	}
 	return nil
