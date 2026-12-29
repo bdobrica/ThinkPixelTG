@@ -30,8 +30,8 @@ quay.io/bdobrica/thinkpixeltg@sha256:5a1bcd22cef2dbb345b4cd07aecf51d9aa049de0b96
   TG could not complete authorization in time.
 - The cluster smoke stopped at the credential boundary. A scratch-repository
   credential was absent. The [local canary](phase-9-evidence.md) covers the
-  provider-confirmed read and comment. The cluster smoke used an operator
-  session, so the AR sandbox path still requires integration.
+  provider-confirmed read and comment from that stage. The initial cluster smoke
+  used an operator session.
 - The repository gate passed OpenAPI, generation, lint, vet, unit, race,
   PostgreSQL integration and migration, security, MCP conformance, and license
   checks. `govulncheck` reported the same 22 reachable IDs as the pre-demo parent.
@@ -110,7 +110,75 @@ after cleanup. The operator verified deletion of the Kata Sandbox
 `9464afa0-cb5d-4298-b0f0-13a4530f3dd7` and Pod
 `ce112abf-b5bb-4ade-a513-b6944ef48d72`.
 
+The demo agent had a 300-second Run deadline and a two-call logical tool
+budget. LLMGW recorded token usage and used expiring, rate-limited keys scoped
+to the approved model. The demo agent had no hard cumulative token cap.
+
 The write Session ended degraded after the Run deadline. AG recorded the Run
 as cancelled and retained the earlier tool decision. AR had no signed
 checkpoint or retained vendor state for that Session. The verified GitHub
 effect remains the write proof.
+
+## Governed Kata read
+
+Codex made a separate native read on AG Run
+`01a2c160-f717-7c43-af05-c879df4ad747` under activation 9. TG invocation
+`01a2c161-fb8b-7d78-bac8-33ab599040f1`, TG's decision record, and AG's
+audit and outbox agree on allow decision
+`01a2c162-0ac1-72f0-aad2-e8be2445bd6f`. GitHub returned 200 for the scratch
+PR with request ID `C4C4:28DB1:1E31F09A:2E16A256:6B338DD5`.
+Codex reported the `post_tool` state and the guest emitted a completion
+observation. AR dispatched STOP and diagnosed a diagnostic output-drain
+timeout during checkpoint export.
+
+## Read-only continuation
+
+The corrected AR guest finished the first turn in Session
+`01a2c16a-e346-7dd4-8bbd-baf675e1d0f2`. AG Run
+`01a2c16b-d342-7c53-baf5-7a2455a2d39f` completed and AR Execution
+`01a2c16c-2653-7d5c-b001-e94e424b23a3` succeeded. From Kata, Codex read the
+scratch PR and reported `post_tool`. GitHub returned 200 with request ID
+`C47F:177B:5CA76D9:8E497C7:6B3390D9`. TG invocation
+`01a2c16d-c075-7b82-b9f5-14502282b523` matched AG allow decision
+`01a2c16d-d009-7a01-a6bd-5578c597bba3` under activation 10.
+
+AR observed 26,430 input and 169 output tokens and confirmed its scoped LLMGW
+key was disabled. The Session suspended at signed checkpoint
+`01a2c16d-f718-7631-bb81-8066c4ef1e8c`, whose manifest digest was
+`sha256:80d37726a2f3518cffb626e2824d32844de6e4a42eb63962d4b6d4cd7e3e108c`.
+The original Sandbox UID `17cecd9b-b0cb-4868-b25f-308cbb118a01` and Pod UID
+`26957556-2f14-4f8c-ba68-8682d43cbbd5` were physically removed. The checkpoint
+binds Codex thread `01a2c16d-a0e1-7d30-82b4-8737d7609a42`.
+AR's offline restore probe verified the checkpoint, preserved file and thread
+under deny-all networking, then returned the same Session to `IDLE` at
+generation 1. The probe Sandbox was removed before the next Run.
+
+AG admitted continuation Run `01a2c170-4836-7be1-8834-4275b7223a15` under
+activation 10. The AR API resumed the same Session at generation 2 as Execution
+`01a2c170-d456-7c23-98fe-665e523ea8a0`. Kubernetes reported a new Sandbox UID
+`b1570e38-5d11-4d4c-bf5b-0d93b5dd4167` and Pod UID
+`1fc402eb-de82-4ad3-be33-c75cf45f8151` on Kata. The restored Codex thread
+matched the checkpoint. The live Workspace SHA-256
+`28830b24aa7d212fa2ba0aabd77ff693f1cdd654df7af3be39bc8145902b4d79` matched
+the signed record, and LLMGW served two successful requests on the new
+model key. The turn included a local command and AR observed no terminal
+event from the guest. The resumed Execution and Run ended failed. AR verified
+that the replacement Sandbox was released and the new model key was disabled.
+
+A follow-up Run `01a2c177-3870-73c1-8143-13f25debc4bb` prompted Codex for a
+native read and a marker to recall on the next turn. AG recorded allow
+decision `01a2c178-5567-7125-abfe-132ec79353d2` for TG invocation
+`01a2c178-3ac3-708a-9a3c-289f025bf790` under activation 10. PostgreSQL
+cancelled TG's authorization audit insert after the call context expired, so
+TG returned an internal error before contacting GitHub. LLMGW served three
+successful requests. AR again had no terminal event or signed checkpoint for
+this turn, so AG admitted no follow-up Run for marker recall.
+
+## Cleanup
+
+AR confirmed the demo Sandbox and Pod instances were absent and the scoped
+model keys were disabled. TG removed the temporary relay Secret, CA
+ConfigMap, operator policy override and SSH listeners. The standing TG
+Deployment and PostgreSQL StatefulSet each reported one Ready replica. An
+independent GitHub API query after cleanup found exactly one matching suite
+canary, comment `8182285115`.
