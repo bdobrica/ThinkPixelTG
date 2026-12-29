@@ -76,7 +76,7 @@ func run() error {
 		if cfg.RunGateway != nil {
 			handler, tlsConfig, closeConnections, err := gateway.NewRunHandler(ctx, cfg, pool)
 			if err != nil {
-				return fmt.Errorf("Run gateway: %w", err)
+				return fmt.Errorf("run gateway: %w", err)
 			}
 			defer closeConnections()
 			options.Application = handler

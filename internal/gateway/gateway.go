@@ -34,12 +34,12 @@ func NewRunHandler(ctx context.Context, cfg config.Config, pool *postgres.Pool) 
 	for _, value := range []string{run.TenantID, run.Subject, run.AgentID, run.RunID, run.WorkloadID} {
 		id, err := domain.ParseUUID(value)
 		if err != nil || id == (domain.UUID{}) || id.String() != value {
-			return nil, nil, nil, errors.New("Run identity fields must be canonical UUIDs")
+			return nil, nil, nil, errors.New("run identity fields must be canonical UUIDs")
 		}
 	}
 	agentDigest, err := domain.ParseDigest(strings.TrimPrefix(run.AgentVersion, "sha256:"))
 	if err != nil || run.AgentVersion != "sha256:"+agentDigest.String() {
-		return nil, nil, nil, errors.New("Run agent version must be a SHA-256 digest")
+		return nil, nil, nil, errors.New("run agent version must be a SHA-256 digest")
 	}
 	access := run.Access
 	digest, err := domain.ParseDigest(access.TokenSHA256)
@@ -61,14 +61,14 @@ func NewRunHandler(ctx context.Context, cfg config.Config, pool *postgres.Pool) 
 		return nil, nil, nil, err
 	}
 	if len(run.Tools) == 0 || len(run.Tools) > 64 {
-		return nil, nil, nil, errors.New("Run requires 1 to 64 pinned tool versions")
+		return nil, nil, nil, errors.New("run requires 1 to 64 pinned tool versions")
 	}
 	validator := schema.NewValidator(schema.Limits{})
 	catalog := runCatalog{ToolCatalogRepository: repositories.ToolCatalog, identity: identity, versions: make(map[string]string)}
 	definitions := make([]domain.ToolVersionDefinition, 0, len(run.Tools))
 	for _, tool := range run.Tools {
 		if _, exists := catalog.versions[tool.ID]; exists || tool.Version == "" {
-			return nil, nil, nil, errors.New("Run tool IDs must be unique and versions explicit")
+			return nil, nil, nil, errors.New("run tool IDs must be unique and versions explicit")
 		}
 		catalog.versions[tool.ID] = tool.Version
 		resolved, err := catalog.ResolveInvocationTool(ctx, identity, tool.ID, tool.Version)

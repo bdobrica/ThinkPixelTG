@@ -26,7 +26,7 @@ func (catalog runCatalog) AuthorizeToolDiscovery(_ context.Context, request port
 		AgentVersion: request.AgentVersion, RunID: request.RunID, WorkloadID: request.WorkloadID,
 	}
 	if identity != catalog.identity {
-		return ports.DiscoveryAuthorizationDecision{}, errors.New("Run discovery context mismatch")
+		return ports.DiscoveryAuthorizationDecision{}, errors.New("run discovery context mismatch")
 	}
 	var allowed []ports.ToolVersionKey
 	for _, key := range request.Candidates {

@@ -124,7 +124,7 @@ func (cfg Config) validateBudgets() error {
 	}
 	if cfg.RunGateway != nil && (strings.TrimSpace(cfg.Database.URL) == "" ||
 		cfg.MCP.RequestTimeout < cfg.Authorization.Timeout+cfg.Downstream.RequestTimeout) {
-		return errors.New("Run gateway requires PostgreSQL and an MCP request budget covering authorization and downstream requests")
+		return errors.New("run gateway requires PostgreSQL and an MCP request budget covering authorization and downstream requests")
 	}
 	return nil
 }

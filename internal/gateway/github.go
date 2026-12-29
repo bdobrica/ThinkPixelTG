@@ -126,7 +126,7 @@ func newGitHubExecution(cfg config.Config, identity ports.InvocationIdentity, to
 	selectors := make([]domain.CredentialToolSelector, 0, len(tools))
 	for _, tool := range tools {
 		if _, err := registry.Resolve(tenant, tool); err != nil || tool.CredentialSelector != settings.CredentialSelector {
-			return connectorExecution{}, nil, errors.New("Run tool does not match the configured connector and credential")
+			return connectorExecution{}, nil, errors.New("run tool does not match the configured connector and credential")
 		}
 		if tool.Connector.Operation == github.PullComment &&
 			(!tool.SideEffect || tool.Risk == domain.RiskRead || tool.Retry != domain.RetryNonRetryable || tool.Approval == domain.ApprovalNever) {
