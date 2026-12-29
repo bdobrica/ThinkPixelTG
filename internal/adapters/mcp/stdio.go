@@ -49,10 +49,10 @@ type rpcError struct {
 // At most one request executes per connection. Only in-flight cancellation is
 // connection-local; discovery and calls derive no authority from MCP metadata.
 func (tools Tools) Serve(ctx context.Context, stream io.ReadWriteCloser) error {
-	return serveStdio(ctx, stream, tools.handle)
+	return serveStdio(ctx, stream, requestTimeout, tools.handle)
 }
 
-func serveStdio(ctx context.Context, stream io.ReadWriteCloser, handle func(context.Context, envelope) (map[string]any, *rpcError)) error {
+func serveStdio(ctx context.Context, stream io.ReadWriteCloser, timeout time.Duration, handle func(context.Context, envelope) (map[string]any, *rpcError)) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	defer func() { _ = stream.Close() }()
@@ -127,7 +127,7 @@ func serveStdio(ctx context.Context, stream io.ReadWriteCloser, handle func(cont
 				}
 				continue
 			}
-			reqCtx, cancelRequest := context.WithTimeout(ctx, 10*time.Second)
+			reqCtx, cancelRequest := context.WithTimeout(ctx, timeout)
 			cancel = cancelRequest
 			activeID, cancelled = request.ID, false
 			go func() {

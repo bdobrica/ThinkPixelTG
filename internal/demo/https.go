@@ -14,7 +14,7 @@ import (
 	"github.com/bdobrica/ThinkPixelTG/internal/domain"
 )
 
-func serveHTTPS(ctx context.Context, cfg mcpHTTPSettings, tools mcp.Tools) error {
+func serveHTTPS(ctx context.Context, cfg mcpHTTPSettings, tools mcp.Tools, dispatchTimeout time.Duration) error {
 	digest, err := domain.ParseDigest(cfg.TokenSHA256)
 	host, hostErr := url.Parse("https://" + cfg.Host)
 	_, port, listenErr := net.SplitHostPort(cfg.Listen)
@@ -30,10 +30,10 @@ func serveHTTPS(ctx context.Context, cfg mcpHTTPSettings, tools mcp.Tools) error
 	defer cancel()
 	server := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           mcp.NewRunHTTP(tools, cfg.Host, digest, cfg.ExpiresAt, cfg.ReadCallID, cfg.SideEffectCallID),
+		Handler:           mcp.NewRunHTTP(tools, cfg.Host, digest, cfg.ExpiresAt, cfg.ReadCallID, cfg.SideEffectCallID, dispatchTimeout),
 		ReadHeaderTimeout: 3 * time.Second,
-		ReadTimeout:       5 * time.Second,
-		WriteTimeout:      15 * time.Second,
+		ReadTimeout:       mcp.HTTPReadTimeout,
+		WriteTimeout:      mcp.HTTPWriteTimeout(dispatchTimeout),
 		IdleTimeout:       15 * time.Second,
 		MaxHeaderBytes:    8 << 10,
 		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},

@@ -18,9 +18,9 @@ import (
 
 const toolVersion = "1.0.0"
 
-func githubTool(operation string) domain.ToolVersionDefinition {
+func githubTool(operation string, timeouts demoTimeouts) domain.ToolVersionDefinition {
 	write := operation == github.PullComment
-	version, _ := domain.ParseSemanticVersion(toolVersion)
+	version, deadline := timeouts.readVersion, timeouts.readDeadline
 	properties := map[string]any{
 		"repository":  map[string]any{"type": "string", "pattern": "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9_.-]{1,100}$"},
 		"pull_number": map[string]any{"type": "integer", "minimum": 1, "maximum": 2147483647},
@@ -29,6 +29,8 @@ func githubTool(operation string) domain.ToolVersionDefinition {
 	title, description := "Read a GitHub pull request", "Read the configured scratch GitHub pull request."
 	risk, retry := domain.RiskRead, domain.RetrySafe
 	if write {
+		version, _ = domain.ParseSemanticVersion(toolVersion)
+		deadline = defaultToolDeadline
 		risk, retry = domain.RiskBoundedWrite, domain.RetryNonRetryable
 		title, description = "Comment on a GitHub pull request", "Post a comment to the configured scratch GitHub pull request."
 		properties["body"] = map[string]any{"type": "string", "minLength": 1, "maxLength": 4096}
@@ -49,7 +51,7 @@ func githubTool(operation string) domain.ToolVersionDefinition {
 			{Name: "repository", Pointer: "/repository", Required: true, Type: domain.ProjectionString},
 		}},
 		Metering: domain.MeteringRule{Dimension: "calls", Units: "1", ChargePoint: domain.MeterAtResult, DeduplicationScope: domain.MeterPerLogicalInvocation},
-		Limits:   domain.ToolLimits{RequestBytes: 32 << 10, ResultBytes: 64 << 10, Deadline: 5 * time.Second, Concurrency: 1, MaxAttempts: 1},
+		Limits:   domain.ToolLimits{RequestBytes: 32 << 10, ResultBytes: 64 << 10, Deadline: deadline, Concurrency: 1, MaxAttempts: 1},
 	}
 }
 
@@ -68,7 +70,7 @@ func catalogDocument(tool domain.ToolVersionDefinition) ([]byte, error) {
 type demoCatalog struct {
 	postgres.ToolCatalogRepository
 	identity ports.InvocationIdentity
-	tools    map[ports.ToolVersionKey]domain.ToolVersionDefinition
+	tools    map[string]domain.ToolVersionDefinition
 }
 
 // The deployment grants discovery to the run bound to the socket, limited to
@@ -83,7 +85,7 @@ func (catalog demoCatalog) AuthorizeToolDiscovery(_ context.Context, request por
 	}
 	allowed := make([]ports.ToolVersionKey, 0, len(catalog.tools))
 	for _, key := range request.Candidates {
-		if _, ok := catalog.tools[key]; ok {
+		if definition, ok := catalog.tools[key.ToolID]; ok && definition.Version.String() == key.Version {
 			allowed = append(allowed, key)
 		}
 	}
@@ -91,14 +93,11 @@ func (catalog demoCatalog) AuthorizeToolDiscovery(_ context.Context, request por
 }
 
 func (catalog demoCatalog) ResolveInvocationTool(ctx context.Context, identity ports.InvocationIdentity, toolID, version string) (ports.ResolvedToolVersion, error) {
-	if version == "" {
-		version = toolVersion
-	}
-	definition, ok := catalog.tools[ports.ToolVersionKey{ToolID: toolID, Version: version}]
-	if identity != catalog.identity || !ok {
+	definition, ok := catalog.tools[toolID]
+	if identity != catalog.identity || !ok || version != "" && version != definition.Version.String() {
 		return ports.ResolvedToolVersion{}, domain.NewError(domain.CodeToolNotFound, "demo tool version unavailable", nil)
 	}
-	stored, err := catalog.GetExposedVersion(ctx, toolID, version)
+	stored, err := catalog.GetExposedVersion(ctx, toolID, definition.Version.String())
 	if err != nil {
 		return ports.ResolvedToolVersion{}, err
 	}
@@ -114,7 +113,7 @@ func (catalog demoCatalog) ListExposedForDiscovery(ctx context.Context) ([]ports
 		return nil, err
 	}
 	for _, record := range records {
-		if definition, ok := catalog.tools[ports.ToolVersionKey{ToolID: record.ToolID, Version: record.Version}]; ok {
+		if definition, ok := catalog.tools[record.ToolID]; ok && definition.Version.String() == record.Version {
 			if err := matchDefinition(postgres.ToolVersion{DefinitionDigest: record.DefinitionDigest}, definition); err != nil {
 				return nil, err
 			}
@@ -139,7 +138,7 @@ func matchDefinition(stored postgres.ToolVersion, definition domain.ToolVersionD
 	return nil
 }
 
-func seedCatalog(ctx context.Context, pool *postgres.Pool, identity ports.InvocationIdentity, tools map[ports.ToolVersionKey]domain.ToolVersionDefinition, now time.Time) error {
+func seedCatalog(ctx context.Context, pool *postgres.Pool, identity ports.InvocationIdentity, tools map[string]domain.ToolVersionDefinition, now time.Time) error {
 	transactor, err := postgres.NewTransactor(pool)
 	if err != nil {
 		return err
@@ -156,11 +155,12 @@ func seedCatalog(ctx context.Context, pool *postgres.Pool, identity ports.Invoca
 		// All preparations use a fixed lock order for the two published versions.
 		for _, operation := range []string{github.PullComment, github.PullGet} {
 			id := "github." + operation
-			definition := tools[ports.ToolVersionKey{ToolID: id, Version: toolVersion}]
+			definition := tools[id]
+			version := definition.Version.String()
 			if err := domain.ValidateToolPublication(definition, validator); err != nil {
 				return err
 			}
-			stored, err := admin.Get(ctx, id, toolVersion)
+			stored, err := admin.Get(ctx, id, version)
 			var classified *domain.Error
 			switch {
 			case errors.As(err, &classified) && classified.Code == domain.CodeNotFound:
@@ -168,10 +168,10 @@ func seedCatalog(ctx context.Context, pool *postgres.Pool, identity ports.Invoca
 				if err != nil {
 					return err
 				}
-				if err := admin.SaveDraft(ctx, id, toolVersion, document, now); err != nil {
+				if err := admin.SaveDraft(ctx, id, version, document, now); err != nil {
 					return err
 				}
-				if err := admin.Publish(ctx, id, toolVersion, now); err != nil {
+				if err := admin.Publish(ctx, id, version, now); err != nil {
 					return err
 				}
 			case err != nil:
@@ -185,7 +185,7 @@ func seedCatalog(ctx context.Context, pool *postgres.Pool, identity ports.Invoca
 			}
 			if _, err := db.Exec(ctx, `INSERT INTO tenant_tool_exposures
 				(tenant_id, tool_id, version, enabled, updated_at) VALUES ($1,$2,$3,true,$4)
-				ON CONFLICT (tenant_id, tool_id, version) DO NOTHING`, identity.TenantID, id, toolVersion, now); err != nil {
+				ON CONFLICT (tenant_id, tool_id, version) DO NOTHING`, identity.TenantID, id, version, now); err != nil {
 				return err
 			}
 		}

@@ -118,3 +118,10 @@ Codex 0.180.0 uses an older revision on its native HTTP transport. The homelab
 guest uses the pinned stdio transport to `thinkpixeltg-mcp --endpoint HTTPS_URL`.
 The bridge translates framing and routing headers, validates the configured
 TLS trust root, and cancels in-flight HTTP requests when Codex cancels them.
+The deployment supplies the same `TPTG_MCP_REQUEST_TIMEOUT` to the HTTPS
+server and bridge. The default dispatch budget is ten seconds. The server
+also budgets five seconds for HTTP framing. The bridge allows that full
+response window after sending its request and adds five seconds for transport
+setup to bound the complete exchange. Local Unix stdio retains its ten-second
+dispatch budget. Run expiry and caller cancellation still take precedence
+over the server budget.

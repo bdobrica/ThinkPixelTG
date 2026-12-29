@@ -69,6 +69,10 @@ spec:
     - name: gateway
       image: TG_IMAGE
       args: [demo, serve, /etc/tg-run/config.json]
+      envFrom:
+        - configMapRef:
+            name: tg-demo-timeouts
+            optional: true
       env:
         - name: TPTG_DATABASE_URL
           valueFrom:

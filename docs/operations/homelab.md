@@ -116,6 +116,34 @@ Invoke the hook with `--cleanup` and the same Run and Attempt IDs when the
 Attempt retires. Use `homelab-suite-read-01` and `homelab-suite-comment-01`
 as the `thinkpixel_tool_call_id` for the two demo actions.
 
+### Set the homelab timeout profile
+
+The prepare Job and per-Run TG Pod read environment settings from the optional
+`tg-demo-timeouts` ConfigMap. Set the same MCP dispatch value on the AR
+controller so it passes that value to the bridge. Changes apply to new Pods
+and Attempts. Existing images accept the new values at startup.
+
+| Environment variable | Default | Slow homelab |
+|---|---|---|
+| `TPTG_MCP_REQUEST_TIMEOUT` | `10s` | `40s` |
+| `TPTG_DEMO_AG_TIMEOUT` | `5s` | `20s` |
+| `TPTG_DEMO_GITHUB_TIMEOUT` | `5s` | `8s` |
+| `TPTG_DATABASE_STATEMENT_TIMEOUT` | `5s` | `12s` |
+| `TPTG_DATABASE_LOCK_TIMEOUT` | `2s` | `5s` |
+| `TPTG_DEMO_READ_VERSION` | `1.0.0` | `1.0.1` |
+| `TPTG_DEMO_READ_DEADLINE` | `5s` | `25s` |
+
+Use Go durations, such as `40s`. MCP, AG, GitHub and catalog read budgets
+accept whole milliseconds from one second to two minutes. Choose an MCP
+budget that covers the AG and GitHub waits plus database work. The bridge
+derives its response and round-trip deadlines from the MCP setting.
+
+An AG transport timeout above five seconds requires a corresponding published
+read deadline. Configure both read version and read deadline before running
+`demo prepare`, and have AG review that exact new version. Preparing a
+different definition for a published version fails. The comment tool
+continues to use its original published version and decision bounds.
+
 If AG activates a Run-specific policy after admission, set
 `TPTG_HOMELAB_POLICY_FILE` to an operator-owned mode `0600` JSON file with
 `run_id` and the newer `policy_version`. The hook uses the override only for

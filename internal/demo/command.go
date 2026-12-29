@@ -31,14 +31,18 @@ func Run(ctx context.Context, args []string, output io.Writer) error {
 	if err != nil {
 		return err
 	}
+	cfg.timeouts, err = loadDemoTimeouts(os.LookupEnv)
+	if err != nil {
+		return err
+	}
 	if args[0] == "serve" && (cfg.SeamB == nil || cfg.Socket != "" && cfg.MCPHTTP != nil ||
 		cfg.MCPHTTP == nil && !filepath.IsAbs(cfg.Socket)) {
 		return errors.New("demo serve requires Seam B mTLS and exactly one Unix socket or HTTPS listener")
 	}
-	catalog := demoCatalog{identity: cfg.identity(), tools: make(map[ports.ToolVersionKey]domain.ToolVersionDefinition)}
+	catalog := demoCatalog{identity: cfg.identity(), tools: make(map[string]domain.ToolVersionDefinition)}
 	for _, operation := range []string{github.PullGet, github.PullComment} {
-		definition := githubTool(operation)
-		catalog.tools[ports.ToolVersionKey{ToolID: string(definition.ToolID), Version: toolVersion}] = definition
+		definition := githubTool(operation, cfg.timeouts)
+		catalog.tools[string(definition.ToolID)] = definition
 	}
 	dbCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -66,7 +70,7 @@ func Run(ctx context.Context, args []string, output io.Writer) error {
 		tools := mcp.Tools{Discovery: discovery, Calls: calls, Identity: catalog.identity}
 		if cfg.MCPHTTP != nil {
 			tools.Calls = observedCalls{next: calls}
-			return serveHTTPS(ctx, *cfg.MCPHTTP, tools)
+			return serveHTTPS(ctx, *cfg.MCPHTTP, tools, cfg.timeouts.dispatch)
 		}
 		return serveSocket(ctx, cfg.Socket, tools)
 	}
@@ -78,7 +82,7 @@ func Run(ctx context.Context, args []string, output io.Writer) error {
 		raw, _ := json.Marshal(arguments)
 		toolID := "github." + operation
 		result, err := calls.Create(dbCtx, app.ToolCallRequest{
-			ToolCallID: args[2] + "." + operation, ToolID: toolID, Version: toolVersion,
+			ToolCallID: args[2] + "." + operation, ToolID: toolID, Version: catalog.tools[toolID].Version.String(),
 			Arguments: raw, Identity: catalog.identity,
 		})
 		if err != nil {

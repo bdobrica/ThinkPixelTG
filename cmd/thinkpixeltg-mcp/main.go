@@ -19,12 +19,17 @@ func main() {
 	case len(os.Args) == 2 && filepath.IsAbs(os.Args[1]):
 		err = bridge(os.Args[1])
 	case len(os.Args) == 3 && os.Args[1] == "--endpoint":
+		timeout, configErr := mcp.RequestTimeoutFromEnv(os.LookupEnv)
+		if configErr != nil {
+			fmt.Fprintln(os.Stderr, configErr)
+			os.Exit(1)
+		}
 		ca, readErr := os.ReadFile(os.Getenv("CODEX_CA_CERTIFICATE"))
 		if readErr != nil {
 			fmt.Fprintln(os.Stderr, "TG MCP trust bundle unavailable")
 			os.Exit(1)
 		}
-		err = mcp.BridgeHTTPS(context.Background(), stdio{}, os.Args[2], os.Getenv("THINKPIXEL_TG_MCP_TOKEN"), ca)
+		err = mcp.BridgeHTTPS(context.Background(), stdio{}, os.Args[2], os.Getenv("THINKPIXEL_TG_MCP_TOKEN"), ca, timeout)
 	default:
 		fmt.Fprintln(os.Stderr, "usage: thinkpixeltg-mcp /absolute/path/to/run.sock or --endpoint HTTPS_URL")
 		os.Exit(2)

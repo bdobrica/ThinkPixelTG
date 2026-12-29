@@ -17,7 +17,7 @@ import (
 
 // BridgeHTTPS preserves the pinned stdio protocol for clients whose native
 // HTTP transport negotiates an older revision.
-func BridgeHTTPS(ctx context.Context, stream io.ReadWriteCloser, endpoint, token string, caPEM []byte) error {
+func BridgeHTTPS(ctx context.Context, stream io.ReadWriteCloser, endpoint, token string, caPEM []byte, dispatchTimeout time.Duration) error {
 	target, err := url.Parse(endpoint)
 	if err != nil || target.Scheme != "https" || target.Hostname() == "" || target.User != nil ||
 		target.EscapedPath() != HTTPPath || target.RawQuery != "" || target.ForceQuery || target.Fragment != "" {
@@ -32,10 +32,11 @@ func BridgeHTTPS(ctx context.Context, stream io.ReadWriteCloser, endpoint, token
 	if !roots.AppendCertsFromPEM(caPEM) {
 		return errors.New("invalid TG MCP trust root")
 	}
+	replyTimeout := HTTPWriteTimeout(dispatchTimeout)
 	transport := &http.Transport{
 		TLSClientConfig:       &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
 		TLSHandshakeTimeout:   3 * time.Second,
-		ResponseHeaderTimeout: 9 * time.Second,
+		ResponseHeaderTimeout: replyTimeout,
 		IdleConnTimeout:       15 * time.Second,
 		MaxConnsPerHost:       1,
 	}
@@ -43,7 +44,9 @@ func BridgeHTTPS(ctx context.Context, stream io.ReadWriteCloser, endpoint, token
 	client := &http.Client{Transport: transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	remote := httpsBridge{client: client, endpoint: target.String(), token: token}
-	return serveStdio(ctx, stream, remote.forward)
+	// Allow transport setup and delivery around the server's dispatch budget.
+	// The Run and the server still cap execution independently.
+	return serveStdio(ctx, stream, HTTPReadTimeout+replyTimeout, remote.forward)
 }
 
 type httpsBridge struct {

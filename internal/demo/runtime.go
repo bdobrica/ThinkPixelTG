@@ -34,6 +34,7 @@ import (
 )
 
 type settings struct {
+	timeouts      demoTimeouts
 	TenantID      string `json:"tenant_id"`
 	Subject       string `json:"subject"`
 	AgentID       string `json:"agent_id"`
@@ -135,7 +136,7 @@ func (cfg settings) authorizer() (ports.Authorizer, string, string, error) {
 		MinVersion: tls.VersionTLS12, RootCAs: roots, Certificates: []tls.Certificate{cert},
 	}}
 	client, err := thinkpixelag.NewAuthorizationClient(thinkpixelag.AuthorizationConfig{
-		Endpoint: seam.Endpoint, Client: &http.Client{Transport: transport}, Timeout: 5 * time.Second,
+		Endpoint: seam.Endpoint, Client: &http.Client{Transport: transport}, Timeout: cfg.timeouts.authorize,
 	})
 	return client, seam.PolicyProfile, seam.PolicyVersion, err
 }
@@ -223,7 +224,7 @@ func (execution githubExecution) Execute(ctx context.Context, request ports.Conn
 	return output, err
 }
 
-func newGitHubExecution(cfg settings, tools map[ports.ToolVersionKey]domain.ToolVersionDefinition, clock domain.Clock) (githubExecution, error) {
+func newGitHubExecution(cfg settings, tools map[string]domain.ToolVersionDefinition, clock domain.Clock) (githubExecution, error) {
 	var execution githubExecution
 	tenant, _ := domain.ParseUUID(cfg.TenantID)
 	instanceID, err := domain.NewUUIDv7(clock)
@@ -239,7 +240,7 @@ func newGitHubExecution(cfg settings, tools map[ports.ToolVersionKey]domain.Tool
 	policy := downstreamhttp.Policy{
 		AllowedSchemes: []string{"https"}, AllowedHosts: []string{audience}, AllowedPorts: []uint16{443},
 		AllowedRequestHeaders: []string{"Authorization", "Accept", "Content-Type", "User-Agent"},
-		RequestTimeout:        5 * time.Second, ConnectTimeout: 2 * time.Second, ResponseHeaderTimeout: 4 * time.Second,
+		RequestTimeout:        cfg.timeouts.github, ConnectTimeout: 2 * time.Second, ResponseHeaderTimeout: cfg.timeouts.githubHeaders,
 		MaxResponseBodyBytes: 64 << 10, MaxConnectionsPerHost: 2,
 	}
 	if relay := cfg.GitHubRelay; relay != nil {
@@ -303,10 +304,21 @@ func newGitHubExecution(cfg settings, tools map[ports.ToolVersionKey]domain.Tool
 
 func openDatabase(ctx context.Context, url string) (*postgres.Pool, error) {
 	cfg := config.Default().Database
+	statementTimeout, err := config.DurationEnv(os.LookupEnv, "TPTG_DATABASE_STATEMENT_TIMEOUT", cfg.StatementTimeout, time.Millisecond, 2*time.Minute)
+	if err != nil {
+		return nil, err
+	}
+	lockTimeout, err := config.DurationEnv(os.LookupEnv, "TPTG_DATABASE_LOCK_TIMEOUT", cfg.LockTimeout, time.Millisecond, statementTimeout)
+	if err != nil {
+		return nil, err
+	}
+	if lockTimeout > statementTimeout {
+		return nil, errors.New("TPTG_DATABASE_LOCK_TIMEOUT cannot exceed TPTG_DATABASE_STATEMENT_TIMEOUT")
+	}
 	pool, err := postgres.Open(ctx, postgres.PoolConfig{
 		URL: url, MaxConnections: 4, MaxConnectionLifetime: cfg.MaxConnectionLifetime, MaxConnectionIdleTime: cfg.MaxConnectionIdleTime,
 		HealthCheckPeriod: cfg.HealthCheckPeriod, ConnectTimeout: cfg.ConnectTimeout, ReadinessTimeout: cfg.ReadinessTimeout,
-		StatementTimeout: cfg.StatementTimeout, LockTimeout: cfg.LockTimeout, IdleTransactionTimeout: cfg.IdleTransactionTimeout,
+		StatementTimeout: statementTimeout, LockTimeout: lockTimeout, IdleTransactionTimeout: cfg.IdleTransactionTimeout,
 		TransactionTimeout: cfg.TransactionTimeout, ShutdownTimeout: cfg.ShutdownTimeout,
 	}, nil)
 	if err != nil {
@@ -315,7 +327,7 @@ func openDatabase(ctx context.Context, url string) (*postgres.Pool, error) {
 	return pool, nil
 }
 
-func prepare(ctx context.Context, pool *postgres.Pool, identity ports.InvocationIdentity, tools map[ports.ToolVersionKey]domain.ToolVersionDefinition) error {
+func prepare(ctx context.Context, pool *postgres.Pool, identity ports.InvocationIdentity, tools map[string]domain.ToolVersionDefinition) error {
 	db := stdlib.OpenDBFromPool(pool.Pool)
 	defer func() { _ = db.Close() }()
 	provider, err := migrations.NewProvider(db, migrations.Files())

@@ -12,9 +12,22 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bdobrica/ThinkPixelTG/internal/config"
 )
 
-const HTTPPath = "/mcp"
+const (
+	HTTPPath = "/mcp"
+
+	requestTimeout  = 10 * time.Second
+	HTTPReadTimeout = 5 * time.Second
+)
+
+func RequestTimeoutFromEnv(lookup func(string) (string, bool)) (time.Duration, error) {
+	return config.DurationEnv(lookup, "TPTG_MCP_REQUEST_TIMEOUT", requestTimeout, time.Second, 2*time.Minute)
+}
+
+func HTTPWriteTimeout(dispatch time.Duration) time.Duration { return dispatch + HTTPReadTimeout }
 
 // RunHTTP serves MCP for one identity installed by the trusted launcher. The
 // opaque bearer is valid only on this instance and before its Run deadline.
@@ -23,13 +36,14 @@ type runHTTP struct {
 	host              string
 	tokenDigest       [sha256.Size]byte
 	expiresAt         time.Time
+	dispatchTimeout   time.Duration
 	requestInProgress chan struct{}
 }
 
-func NewRunHTTP(tools Tools, host string, tokenDigest [sha256.Size]byte, expiresAt time.Time, readID, writeID string) http.Handler {
+func NewRunHTTP(tools Tools, host string, tokenDigest [sha256.Size]byte, expiresAt time.Time, readID, writeID string, dispatchTimeout time.Duration) http.Handler {
 	tools.callIDs = &runCallIDs{read: readID, write: writeID}
 	return &runHTTP{
-		tools: tools, host: host, tokenDigest: tokenDigest, expiresAt: expiresAt,
+		tools: tools, host: host, tokenDigest: tokenDigest, expiresAt: expiresAt, dispatchTimeout: dispatchTimeout,
 		requestInProgress: make(chan struct{}, 1),
 	}
 }
@@ -103,9 +117,11 @@ func (handler *runHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
-	ctx, cancel := context.WithDeadline(r.Context(), time.Now().Add(10*time.Second))
-	defer cancel()
-	ctx, stop := context.WithDeadline(ctx, handler.expiresAt)
+	deadline := time.Now().Add(handler.dispatchTimeout)
+	if handler.expiresAt.Before(deadline) {
+		deadline = handler.expiresAt
+	}
+	ctx, stop := context.WithDeadline(r.Context(), deadline)
 	defer stop()
 	result, problem := handler.tools.dispatch(ctx, request.Method, params)
 	status := http.StatusOK
