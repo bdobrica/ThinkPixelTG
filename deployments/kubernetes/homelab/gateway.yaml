@@ -1,0 +1,68 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: thinkpixeltg
+  namespace: thinkpixel-tg
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: thinkpixeltg
+      component: gateway
+  template:
+    metadata:
+      labels:
+        app: thinkpixeltg
+        component: gateway
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: gateway
+          image: TG_IMAGE
+          env:
+            - name: TPTG_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: tg-runtime-db
+                  key: url
+          ports:
+            - name: http
+              containerPort: 8080
+          startupProbe:
+            httpGet: {path: /livez, port: http}
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /livez, port: http}
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: thinkpixeltg
+  namespace: thinkpixel-tg
+spec:
+  selector:
+    app: thinkpixeltg
+    component: gateway
+  ports:
+    - name: http
+      port: 8080

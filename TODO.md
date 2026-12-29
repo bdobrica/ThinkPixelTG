@@ -24,10 +24,11 @@ Unless an item states otherwise, dependencies are the preceding items in the sam
 ## Current demo track
 
 Continue from Phase 5 with the compiled GitHub canary, TG-to-AG Seam B, and
-MCP-001 through MCP-005 via the local Codex stdio bridge. The bridge carries a
-stable logical call ID and returns the canonical service's bounded status.
-Phases 6–8 and 10–12 and the remaining remote MCP work stay on the release
-track. Use the [scratch PR runbook](docs/operations/github-mcp-demo.md).
+MCP-001 through MCP-005 via the Codex stdio bridge. The homelab uses the ARM64
+image, dedicated PostgreSQL and a Run-bound operator MCP smoke. Phases 6–8 and
+the remaining release and remote MCP work stay on the release track. See the
+[scratch PR runbook](docs/operations/github-mcp-demo.md) and
+[homelab deployment](docs/operations/homelab.md).
 
 ## Phase 0 — Decisions, threat model, and contracts
 
