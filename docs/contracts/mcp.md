@@ -66,62 +66,33 @@ calls/replay, cancellation, Origin/Host/auth failures, malformed JSON-RPC,
 cross-context continuation replay, size/concurrency limits, approval/ambiguity
 mapping, and credential canaries.
 
-## Codex demo stdio profile
+## Run-bound gateway and Codex bridge
 
-The local demo uses revision `2026-07-28`. Install the connector process and
-the `thinkpixeltg-mcp` bridge under separate operating-system identities and
-give the bridge group access to the run-specific Unix socket. The trusted
-launcher binds the socket to the admitted Run and its worker. Client metadata
-carries protocol details only. `server/discover` advertises the pinned version
-and tools capability. The adapter limits messages to 1 MiB and processes one
-request at a time with a ten-second request deadline.
+The standard TG executable accepts trusted Run configuration and exposes
+stateless `POST /mcp` over HTTPS. The trusted launcher binds a short-lived
+opaque bearer to a single gateway endpoint, admitted Run, and worker. TG
+stores the bearer digest and never derives those identities from the MCP
+caller. The launcher restricts ingress to the exact workload and retires the
+endpoint when its Attempt ends. The credential expires within five minutes and
+AG checks the live Run and worker lease on each new invocation.
 
-The demo publishes its reviewed tool version as an MCP name such as
-`github.pull.comment__1.0.0`. The catalog comes from TG's enabled tenant
-exposures filtered to the two compiled demo tools and the socket's authorized
-discovery identity. Lists are private with `ttlMs: 0`. The local input schema
-adds `thinkpixel_tool_call_id` as a required transport extension. The adapter
-removes this field before canonical argument validation. Reuse its value for
-the same intended action, even across a new JSON-RPC exchange.
+Discovery intersects the Run's exact tool/version allowlist with current tenant
+exposure. Tool descriptions, schemas, and invocation limits come from published
+catalog definitions. The launcher supplies one logical read ID and optionally
+one logical write ID. The adapter checks the stable ID by side-effect class
+before calling the canonical invocation service. TG uses the existing
+acquisition ledger for replay detection. A replay issues no new provider
+request. The current connector response exposes bounded invocation status
+and keeps the open-world provider payload behind post-tool controls.
 
-The demo returns bounded invocation status. A provider-confirmed response
-enters `post_tool`. Provider content stays inside TG pending post-tool controls.
-Replays use the existing invocation acquisition record with recovery disabled.
-`existing: true` means TG reused the existing claim and made no new request to
-GitHub. An ambiguous write requires provider-side inspection before a new
-logical call. The [operator runbook](../operations/github-mcp-demo.md) describes
-the trust boundary and the settings.
+The endpoint rejects browser Origin headers, checks the exact Host, validates
+routing headers and metadata, limits messages to 1 MiB, admits one request at
+a time and respects cancellation. Codex clients that need stdio use
+`thinkpixeltg-mcp --endpoint HTTPS_URL` to translate framing and headers.
+The bridge uses the same endpoint, bearer and TLS verification as MCP over HTTPS.
 
-## Homelab AR transport
-
-The homelab also accepts stateless Streamable HTTP on a private HTTPS endpoint.
-The trusted AR launcher provisions a TG pod for the current Run and reserved
-Attempt, sets a hard deadline, and delivers a random 256-bit bearer to the Codex
-process in its fenced START. Only the bearer digest is installed in the TG
-configuration. The issuer is the trusted homelab launcher and the audience is
-the single TG pod whose configuration binds the Run, workload and scratch PR.
-TG never takes those identities from the MCP caller. The Kubernetes ingress
-policy matches the exact AR Attempt pod label. The launcher retires the endpoint
-when the Attempt ends. The credential expires within five minutes and cannot
-authorize tool execution after AG stops accepting the Run's live worker lease.
-
-The endpoint accepts only `POST /mcp`, rejects browser Origin headers, and checks
-the exact HTTP Host and routing metadata against the JSON-RPC envelope. It uses
-request-scoped cancellation, admits one request at a time, and issues no MCP
-session. The existing `tools/list` and `tools/call` implementation serves both
-transports. The launcher installs one logical read ID and one logical write ID
-for the Run. AG evaluates every new operation and binds the approved demo comment
-to the configured Run, resource and argument digest. The provider credential
-is a separate gateway-only capability.
-
-Codex 0.180.0 uses an older revision on its native HTTP transport. The homelab
-guest uses the pinned stdio transport to `thinkpixeltg-mcp --endpoint HTTPS_URL`.
-The bridge translates framing and routing headers, validates the configured
-TLS trust root, and cancels in-flight HTTP requests when Codex cancels them.
-The deployment supplies the same `TPTG_MCP_REQUEST_TIMEOUT` to the HTTPS
-server and bridge. The default dispatch budget is ten seconds. The server
-also budgets five seconds for HTTP framing. The bridge allows that full
-response window after sending its request and adds five seconds for transport
-setup to bound the complete exchange. Local Unix stdio retains its ten-second
-dispatch budget. Run expiry and caller cancellation still take precedence
-over the server budget.
+The gateway and bridge accept the same file or environment configuration for
+MCP budgets. The default request budget is ten seconds. Configure enough
+framing time for response delivery and setup time for the bridge to establish
+TLS. The caller context, Run expiry, and current AG authorization still bound
+execution. See [runtime settings](../operations/configuration.md).

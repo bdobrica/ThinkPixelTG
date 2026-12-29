@@ -27,7 +27,7 @@ func NewInvocationLedger(acquirer *LogicalInvocationAcquirer, decisions Decision
 	if acquirer == nil || decisions.db == nil || ownerID == "" || lease <= 0 || lease > 5*time.Minute || maxRecoveries < 0 || maxRecoveries > 10 || clock == nil {
 		return nil, errors.New("invocation ledger configuration is invalid")
 	}
-	protected, err := NewProtectedMutationExecutor(acquirer.acquirerDatabase(), acquirer.tenantID)
+	protected, err := NewProtectedMutationExecutor(acquirer.db, acquirer.tenantID)
 	if err != nil {
 		return nil, err
 	}

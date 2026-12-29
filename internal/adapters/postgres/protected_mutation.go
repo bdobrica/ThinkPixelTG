@@ -32,7 +32,7 @@ type ProtectedMutationExecutor struct {
 }
 
 func NewProtectedMutationExecutor(database AcquisitionDatabase, tenantID string) (*ProtectedMutationExecutor, error) {
-	transactor, err := NewTransactor(database)
+	transactor, err := serviceTransactor(database)
 	if err != nil {
 		return nil, err
 	}

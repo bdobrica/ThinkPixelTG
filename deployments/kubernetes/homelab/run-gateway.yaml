@@ -8,39 +8,35 @@ automountServiceAccountToken: false
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: demo-seam-b
+  name: run-gateway-seam-b
   namespace: thinkpixel-tg
 spec:
   podSelector:
-    matchLabels:
-      app: thinkpixeltg
-      component: demo-run
+    matchLabels: {app: thinkpixeltg, component: run-gateway}
   policyTypes: [Egress]
   egress:
     - to:
         - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: thinkpixel-ag
+            matchLabels: {kubernetes.io/metadata.name: thinkpixel-ag}
           podSelector:
-            matchLabels:
-              app.kubernetes.io/name: thinkpixelag
+            matchLabels: {app.kubernetes.io/name: thinkpixelag}
       ports:
-        - port: 8443
+        - {port: 8443, protocol: TCP}
 ---
 apiVersion: v1
 kind: Pod
 metadata:
-  name: tg-demo-run
+  name: tg-run-gateway
   namespace: thinkpixel-tg
   labels:
     app: thinkpixeltg
-    component: demo-run
+    component: run-gateway
 spec:
   serviceAccountName: thinkpixeltg
   automountServiceAccountToken: false
   enableServiceLinks: false
   restartPolicy: Never
-  activeDeadlineSeconds: 1800
+  activeDeadlineSeconds: 300
   securityContext:
     runAsNonRoot: true
     runAsUser: 65532
@@ -48,37 +44,28 @@ spec:
     fsGroup: 65532
     seccompProfile:
       type: RuntimeDefault
-  initContainers:
-    - name: prepare-runtime
-      image: docker.io/library/postgres:18.6@sha256:06cad38a5d9f5d24b4d83d86def30795d5e4b757fedbf5281172b576dedcd941
-      command:
-        - sh
-        - -ec
-        - |
-          mkdir -p -m 0700 /run/tg/socket
-          until pg_isready -h postgres -U tg_runtime -d thinkpixeltg -t 2; do sleep 1; done
-      securityContext:
-        allowPrivilegeEscalation: false
-        readOnlyRootFilesystem: true
-        capabilities:
-          drop: [ALL]
-      volumeMounts:
-        - name: socket
-          mountPath: /run/tg
   containers:
     - name: gateway
       image: TG_IMAGE
-      args: [demo, serve, /etc/tg-run/config.json]
+      args: [--config, /etc/tg-run/config.json]
       envFrom:
         - configMapRef:
-            name: tg-demo-timeouts
+            name: tg-runtime-settings
             optional: true
       env:
+        - name: TPTG_MODE
+          value: production
+        - name: TPTG_HTTP_ADDRESS
+          value: ":8443"
         - name: TPTG_DATABASE_URL
           valueFrom:
             secretKeyRef:
               name: tg-runtime-db
               key: url
+      readinessProbe:
+        httpGet: {scheme: HTTPS, path: /readyz, port: 8443}
+        periodSeconds: 3
+        timeoutSeconds: 5
       securityContext:
         allowPrivilegeEscalation: false
         readOnlyRootFilesystem: true
@@ -88,29 +75,15 @@ spec:
         requests: {cpu: 50m, memory: 64Mi}
         limits: {cpu: 500m, memory: 256Mi}
       volumeMounts:
-        - name: socket
-          mountPath: /run/tg
-        - name: settings
-          mountPath: /etc/tg-run
-          readOnly: true
-        - name: seam-b
-          mountPath: /var/run/tg-seam-b
-          readOnly: true
-        - name: github
-          mountPath: /var/run/tg-github
-          readOnly: true
-        - name: mcp-tls
-          mountPath: /var/run/tg-mcp
-          readOnly: true
-        - name: github-relay-ca
-          mountPath: /var/run/tg-github-relay
-          readOnly: true
+        - {name: settings, mountPath: /etc/tg-run, readOnly: true}
+        - {name: seam-b, mountPath: /var/run/tg-seam-b, readOnly: true}
+        - {name: github, mountPath: /var/run/tg-github, readOnly: true}
+        - {name: mcp-tls, mountPath: /var/run/tg-mcp, readOnly: true}
+        - {name: github-relay-ca, mountPath: /var/run/tg-github-relay, readOnly: true}
   volumes:
-    - name: socket
-      emptyDir: {sizeLimit: 16Mi}
     - name: settings
       configMap:
-        name: tg-demo-run
+        name: tg-run-gateway
     - name: seam-b
       projected:
         defaultMode: 0440
@@ -125,19 +98,20 @@ spec:
               items:
                 - {key: ca.crt, path: ca.crt}
     - name: github
-      secret:
-        secretName: tg-scratch-github
+      projected:
         defaultMode: 0440
-        optional: true
+        sources:
+          - serviceAccountToken:
+              path: token
+              audience: replace-with-relay-host
+              expirationSeconds: 600
     - name: mcp-tls
       secret:
         secretName: tg-mcp-tls
         defaultMode: 0440
-        optional: true
         items:
           - {key: tls.crt, path: tls.crt}
           - {key: tls.key, path: tls.key}
     - name: github-relay-ca
       configMap:
         name: tg-github-relay-ca
-        optional: true

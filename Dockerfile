@@ -32,6 +32,6 @@ COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certifica
 USER 65532:65532
 EXPOSE 8080
 ENTRYPOINT ["/thinkpixeltg"]
-CMD ["--mode=production", "--http-address=:8080"]
+ENV TPTG_HTTP_ADDRESS=:8080
 HEALTHCHECK --interval=10s --timeout=3s --start-period=2s --retries=3 \
     CMD ["/thinkpixeltg", "healthcheck", "http://127.0.0.1:8080/livez"]

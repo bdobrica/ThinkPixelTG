@@ -12,22 +12,13 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/bdobrica/ThinkPixelTG/internal/config"
 )
 
 const (
 	HTTPPath = "/mcp"
 
-	requestTimeout  = 10 * time.Second
-	HTTPReadTimeout = 5 * time.Second
+	requestTimeout = 10 * time.Second
 )
-
-func RequestTimeoutFromEnv(lookup func(string) (string, bool)) (time.Duration, error) {
-	return config.DurationEnv(lookup, "TPTG_MCP_REQUEST_TIMEOUT", requestTimeout, time.Second, 2*time.Minute)
-}
-
-func HTTPWriteTimeout(dispatch time.Duration) time.Duration { return dispatch + HTTPReadTimeout }
 
 // RunHTTP serves MCP for one identity installed by the trusted launcher. The
 // opaque bearer is valid only on this instance and before its Run deadline.

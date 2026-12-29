@@ -119,7 +119,6 @@ jobs:
           test -x build/thinkpixeltg
           test -x build/thinkpixeltg-mcp
           test -x build/migrate
-          test -x build/governance-fake
 
   container-smoke:
     name: Hardened service container smoke

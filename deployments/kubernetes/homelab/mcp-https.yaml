@@ -53,8 +53,7 @@ metadata:
 spec:
   selector:
     app: thinkpixeltg
-    component: demo-run
-    mcp-profile: https
+    component: run-gateway
   ports:
     - name: https
       port: 8443

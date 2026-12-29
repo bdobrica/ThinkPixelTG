@@ -26,7 +26,7 @@ func TestAuthorizationClientCorrelatesAndValidatesDecision(t *testing.T) {
 		body, _ := json.Marshal(wireResponse{DecisionID: "decision-1", RequestID: input.RequestID,
 			ContextDigest: input.ContextDigest, Outcome: ports.AuthorizationAllow, ReasonCodes: []ports.AuthorizationReason{ports.ReasonAllowed},
 			PolicyID: "policy", PolicyVersion: "1", IssuedAt: now, NotBefore: now, ExpiresAt: now.Add(time.Minute),
-			RevocationCheckpoint: "cp-1", EvidenceRef: "evidence-1"})
+			RevocationCheckpoint: "cp-1", EvidenceRef: "evidence-1", Approval: wireApproval{Mode: "none"}})
 		return response(string(body)), nil
 	})
 	client, err := NewAuthorizationClient(AuthorizationConfig{Endpoint: "https://ag.example/authorize", Client: &http.Client{Transport: transport}, Timeout: time.Second, Clock: func() time.Time { return now }})

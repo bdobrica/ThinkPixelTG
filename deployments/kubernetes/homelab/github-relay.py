@@ -2,7 +2,6 @@
 """Use the operator's GitHub CLI identity for two exact scratch PR routes."""
 
 import argparse
-import hmac
 import http.server
 import json
 import os
@@ -14,10 +13,6 @@ import urllib.error
 import urllib.request
 
 
-REPOSITORY = "/repos/bdobrica/thinkpixel-tg-demo-scratch-20261229"
-PULL = REPOSITORY + "/pulls/1"
-COMMENT = REPOSITORY + "/issues/1/comments"
-BODY = "ThinkPixel suite homelab demo canary."
 MAX_RESPONSE = 64 * 1024
 
 
@@ -31,13 +26,23 @@ def main():
     parser.add_argument("--port", type=int, default=54466)
     parser.add_argument("--cert", required=True)
     parser.add_argument("--key", required=True)
-    parser.add_argument("--token-file", type=Path, required=True)
+    parser.add_argument("--audience", required=True, help="host pinned by the TG connector")
+    parser.add_argument("--service-account", default="system:serviceaccount:thinkpixel-tg:thinkpixeltg")
+    parser.add_argument("--repository", required=True, help="exact owner/repository")
+    parser.add_argument("--pull", type=int, required=True)
+    parser.add_argument("--body-file", type=Path, help="exact authorized POST body")
+    parser.add_argument("--request-timeout", type=float, default=10)
+    parser.add_argument("--kube-context", required=True)
     parser.add_argument("--write-marker", type=Path,
                         help="enable the one canary POST and reserve it at this protected path")
     args = parser.parse_args()
-    token = args.token_file.read_text(encoding="ascii").strip()
-    if len(token) != 43 or not token.isascii():
-        parser.error("expected a short-lived relay bearer")
+    if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", args.repository) or args.pull < 1:
+        parser.error("invalid scratch pull request")
+    if not 0 < args.request_timeout <= 120 or bool(args.body_file) != bool(args.write_marker):
+        parser.error("invalid timeout or incomplete write reservation settings")
+    pull_path = f"/repos/{args.repository}/pulls/{args.pull}"
+    comment_path = f"/repos/{args.repository}/issues/{args.pull}/comments"
+    comment_body = args.body_file.read_text(encoding="utf-8").removesuffix("\n") if args.body_file else None
     github_token = subprocess.run(
         ["gh", "auth", "token", "--hostname", "github.com"], capture_output=True,
         check=True, timeout=5, text=True,
@@ -46,12 +51,31 @@ def main():
         parser.error("GitHub CLI authentication is required")
     client = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
 
+    def authenticated(header):
+        scheme, _, bearer = header.partition(" ")
+        if scheme != "Bearer" or not 1 <= len(bearer) <= 8192:
+            return False
+        review = {
+            "apiVersion": "authentication.k8s.io/v1", "kind": "TokenReview",
+            "spec": {"token": bearer, "audiences": [args.audience]},
+        }
+        try:
+            result = subprocess.run(
+                ["kubectl", "--context", args.kube_context, "create", "-f", "-", "-o", "json"],
+                input=json.dumps(review), capture_output=True, check=True, timeout=args.request_timeout, text=True,
+            )
+            status = json.loads(result.stdout)["status"]
+            return (status["authenticated"] is True and args.audience in status["audiences"]
+                    and status["user"]["username"] == args.service_account)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            return False
+
     class Relay(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_args):
             pass
 
         def setup(self):
-            self.request.settimeout(4)
+            self.request.settimeout(args.request_timeout)
             super().setup()
 
         def do_GET(self):
@@ -62,11 +86,11 @@ def main():
 
         def invoke(self):
             auth = self.headers.get_all("Authorization", [])
-            if len(auth) != 1 or not hmac.compare_digest(auth[0].encode("latin-1"), b"Bearer " + token.encode("ascii")):
+            if len(auth) != 1 or not authenticated(auth[0]):
                 self.send_error(401)
                 return
             data = None
-            if self.command == "POST" and self.path == COMMENT and args.write_marker:
+            if self.command == "POST" and self.path == comment_path and args.write_marker:
                 lengths = self.headers.get_all("Content-Length", [])
                 if self.headers.get("Transfer-Encoding") is not None or len(lengths) != 1 or not lengths[0].isdigit():
                     self.send_error(400)
@@ -80,7 +104,7 @@ def main():
                 except (ValueError, OSError):
                     self.send_error(400)
                     return
-                if document != {"body": BODY}:
+                if document != {"body": comment_body}:
                     self.send_error(403)
                     return
                 try:
@@ -90,7 +114,7 @@ def main():
                     self.send_error(409)
                     return
                 data = json.dumps(document, separators=(",", ":")).encode()
-            elif self.command != "GET" or self.path != PULL:
+            elif self.command != "GET" or self.path != pull_path:
                 self.send_error(403)
                 return
             request = urllib.request.Request(
@@ -100,7 +124,7 @@ def main():
             )
             try:
                 try:
-                    result = client.open(request, timeout=3)
+                    result = client.open(request, timeout=args.request_timeout)
                 except urllib.error.HTTPError as error:
                     result = error
                 with result:
@@ -138,7 +162,7 @@ def main():
     class TLSServer(http.server.HTTPServer):
         def get_request(self):
             stream, address = super().get_request()
-            stream.settimeout(4)
+            stream.settimeout(args.request_timeout)
             try:
                 return context.wrap_socket(stream, server_side=True), address
             except OSError:

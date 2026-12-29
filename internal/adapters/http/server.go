@@ -3,6 +3,7 @@ package http
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,6 +45,10 @@ type Options struct {
 	Readiness          Readiness
 	IDGenerator        IDGenerator
 	Application        stdhttp.Handler
+	// An application transport may need its own framing budget. REST routes
+	// retain the configured public deadline.
+	ApplicationTimeout time.Duration
+	TLS                *tls.Config
 	AdminApplication   stdhttp.Handler
 }
 
@@ -102,7 +107,7 @@ func New(options Options) (*Server, error) {
 	handler := stdhttp.Handler(mux)
 	handler = publicRequestLimits(options.Config.MaxBodyBytes, maxConcurrentPublicRequests, handler)
 	handler = bodyLimit(options.Config.MaxBodyBytes, handler)
-	handler = requestDeadline(options.Config.WriteTimeout, handler)
+	handler = requestDeadline(options.Config.WriteTimeout, options.ApplicationTimeout, handler)
 	handler = accessTelemetry(options.Logger, options.Observability, handler)
 	handler = traceContext(options.Observability.Propagator, handler)
 	handler = requestID(options.IDGenerator, handler)
@@ -112,7 +117,7 @@ func New(options Options) (*Server, error) {
 		httpServer: &stdhttp.Server{
 			Addr: options.Config.Address, Handler: handler,
 			ReadHeaderTimeout: options.Config.ReadHeaderTimeout, ReadTimeout: options.Config.ReadTimeout,
-			WriteTimeout: options.Config.WriteTimeout, IdleTimeout: options.Config.IdleTimeout,
+			WriteTimeout: max(options.Config.WriteTimeout, options.ApplicationTimeout), TLSConfig: options.TLS, IdleTimeout: options.Config.IdleTimeout,
 			MaxHeaderBytes: options.Config.MaxHeaderBytes,
 		},
 		shutdownTimeout: options.Config.ShutdownTimeout,
@@ -131,7 +136,13 @@ func (server *Server) Handler() stdhttp.Handler { return server.httpServer.Handl
 // Run serves until ctx is cancelled, then performs a bounded graceful drain.
 func (server *Server) Run(ctx context.Context, listener net.Listener) error {
 	serveResult := make(chan error, 1)
-	go func() { serveResult <- server.httpServer.Serve(listener) }()
+	go func() {
+		if server.httpServer.TLSConfig != nil {
+			serveResult <- server.httpServer.ServeTLS(listener, "", "")
+			return
+		}
+		serveResult <- server.httpServer.Serve(listener)
+	}()
 	select {
 	case err := <-serveResult:
 		if errors.Is(err, stdhttp.ErrServerClosed) {
@@ -228,9 +239,13 @@ func accessTelemetry(logger *slog.Logger, observability *telemetry.Observability
 	})
 }
 
-func requestDeadline(timeout time.Duration, next stdhttp.Handler) stdhttp.Handler {
+func requestDeadline(timeout, applicationTimeout time.Duration, next stdhttp.Handler) stdhttp.Handler {
 	return stdhttp.HandlerFunc(func(writer stdhttp.ResponseWriter, request *stdhttp.Request) {
-		ctx, cancel := context.WithTimeout(request.Context(), timeout)
+		budget := timeout
+		if request.URL.Path == "/mcp" && applicationTimeout > 0 {
+			budget = applicationTimeout
+		}
+		ctx, cancel := context.WithTimeout(request.Context(), budget)
 		defer cancel()
 		next.ServeHTTP(writer, request.WithContext(ctx))
 	})

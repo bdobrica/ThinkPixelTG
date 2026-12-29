@@ -22,6 +22,14 @@ func NewTransactor(beginner Beginner) (*Transactor, error) {
 	return NewTransactorWithTimeout(beginner, 30*time.Second, 5*time.Second)
 }
 
+// A running service uses its pool's configured transaction and rollback budgets.
+func serviceTransactor(database AcquisitionDatabase) (*Transactor, error) {
+	if pool, ok := database.(*Pool); ok && pool != nil {
+		return pool.Transactor()
+	}
+	return NewTransactor(database)
+}
+
 func NewTransactorWithTimeout(beginner Beginner, timeout, rollbackTimeout time.Duration) (*Transactor, error) {
 	if beginner == nil {
 		return nil, errors.New("postgres transaction beginner is required")

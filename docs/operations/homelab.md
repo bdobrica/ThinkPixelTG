@@ -48,120 +48,45 @@ credential. Verify `/livez` and `/readyz` over a port forward.
 kubectl -n thinkpixel-tg port-forward svc/thinkpixeltg 18080:8080
 ```
 
-## Run a governed MCP smoke test
-
-The operator smoke uses a time-limited Pod and `kubectl exec` over an authenticated
-operator session. Use the [scratch PR runbook](github-mcp-demo.md) for the settings
-schema. Set the socket path to `/run/tg/socket/run.sock`, the credential reference
-to `file:/var/run/tg-github/token`, and the AG endpoint to
-`https://thinkpixelag.thinkpixel-ag.svc.cluster.local:8443/v1/trusted/tools/authorize`.
-Use the Run’s active lease, resolved agent identity and current policy activation.
-Provision the `tg-seam-b` Secret with `tls.crt` and `tls.key` and put the AG
-server trust root in the `ag-server-ca` ConfigMap under `ca.crt`. Give the
-client certificate a URI SAN mapped to AG’s `trusted-tool-authorizer` role. The
-GitHub token is optional for the authorization smoke. A live provider check needs
-the scratch-only `tg-scratch-github` Secret with key `token` and a network path to
-`api.github.com:443` scoped to the demo pod.
-
-```sh
-kubectl -n thinkpixel-tg create configmap tg-demo-run --from-file=config.json
-kubectl -n thinkpixel-tg exec -i postgres-0 -- sh -ec \
-  'PGPASSWORD="$TG_MIGRATION_PASSWORD" psql -h 127.0.0.1 -U tg_migrator -d thinkpixeltg -v ON_ERROR_STOP=1' \
-  < "$assets/demo-grants.sql"
-sed -e "s|TG_IMAGE|$image|g" -e 's/RUN_REVISION/01/' \
-  "$assets/demo-prepare.yaml" | kubectl apply --server-side -f -
-kubectl -n thinkpixel-tg wait --for=condition=complete job/tg-demo-prepare-01 --timeout=120s
-sed "s|TG_IMAGE|$image|g" "$assets/demo-run.yaml" | kubectl apply --server-side -f -
-kubectl -n thinkpixel-tg wait --for=condition=ready pod/tg-demo-run --timeout=120s
-```
-
-Use this stdio command under the operator’s identity.
-
-```sh
-kubectl -n thinkpixel-tg exec -i tg-demo-run -- /thinkpixeltg-mcp /run/tg/socket/run.sock
-```
-
-The one-Run Pod has a 30-minute cap. Remove it at the end of the smoke test and
-retain the database for invocation evidence.
-
 ## Connect a governed AR Attempt
 
-Apply `mcp-https.yaml` and wait for certificate `tg-mcp-tls` to become Ready.
-Export its public `ca.crt` for the pinned AR Codex trust bundle. The private key
-stays in the TG namespace. The sandbox profile needs DNS and TCP 8443 access
-to `thinkpixeltg-mcp.thinkpixel-tg.svc.cluster.local`.
+Apply the provisions before starting a timed Run.
 
-The trusted AR launcher invokes `run-mcp.py` after claiming the AG Run and
-reserving the Attempt. Pass the Run, Attempt, tenant, subject, agent, approved
-version digest, worker, active policy version and deadline on standard input.
-Set `TPTG_HOMELAB_IMAGE` to the immutable TG image reference. The hook installs
-the Run configuration and exact Attempt ingress policy. It places the Run pod
-on the TG database node and waits for verified mTLS to AG's trusted listener
-before accepting Codex connections. The hook waits for TG readiness
-and returns the bearer on its protected standard output. Give it only to Codex
-in the fenced START as `THINKPIXEL_TG_MCP_TOKEN`. Include the compiled
-`thinkpixeltg-mcp` binary in the pinned guest image and configure Codex using
-the following stdio settings. The bridge reads the pinned CA bundle from
-`CODEX_CA_CERTIFICATE`.
+- Apply `mcp-https.yaml` for the HTTPS Service and its certificate, then export
+  the public CA for Codex. Apply the ServiceAccount and AG egress policy from
+  `run-gateway.yaml` before using its Pod template.
+- Install TG's Seam B identity in Secret `tg-seam-b` and AG's server CA in
+  ConfigMap `ag-server-ca`. Bind the client certificate's URI SAN to AG's
+  trusted tool-authorizer role.
+- Install the reviewed tool versions and tenant exposure using the
+  [scratch qualification procedure](github-mcp-demo.md). Grant TG's database
+  role the privileges in `runtime-grants.sql`.
+- Start `github-relay.py` outside the TG image. Supply the exact scratch
+  repository and PR, the private relay certificate, the pinned projected-token
+  audience, and a Kubernetes context allowed to create TokenReviews. Mount the
+  relay's public CA as ConfigMap `tg-github-relay-ca`. An operator with explicit
+  write authorization can enable one exact body with a protected reservation.
+- Give the trusted launcher `TPTG_HOMELAB_IMAGE`, the immutable TG image,
+  and `TPTG_HOMELAB_FIXTURE`, a private operator JSON file. Its `tools` and
+  `github` values use the Run gateway schema. Set `read_call_id` and, for an
+  authorized write, `side_effect_call_id`. An optional `runtime` object supplies
+  ordinary TG settings such as `mcp`, `authorization`, `downstream`, and `database`.
 
-```toml
-[mcp_servers.thinkpixeltg]
-command = "/usr/local/bin/thinkpixeltg-mcp"
-args = ["--endpoint", "https://thinkpixeltg-mcp.thinkpixel-tg.svc.cluster.local:8443/mcp"]
-env_vars = ["THINKPIXEL_TG_MCP_TOKEN", "CODEX_CA_CERTIFICATE"]
-required = true
-```
+The launcher passes the AG Run, reserved Attempt, policy activation and deadline
+as JSON on stdin to `run-mcp.py`. The script provisions the normal gateway
+command with JSON configuration, applies an ingress policy for that exact
+Attempt, and returns the short-lived bearer on protected stdout. When the
+Attempt ends, run the same script with the same binding and `--cleanup`.
+Store live-policy overrides in the operator-only file configured through
+`TPTG_HOMELAB_POLICY_FILE`, bound to the exact Run.
 
-Invoke the hook with `--cleanup` and the same Run and Attempt IDs when the
-Attempt retires. Use `homelab-suite-read-01` and `homelab-suite-comment-01`
-as the `thinkpixel_tool_call_id` for the two demo actions.
+Pass the bearer only to the bridge as `THINKPIXEL_TG_MCP_TOKEN` and its public
+TLS trust path as `CODEX_CA_CERTIFICATE`. The bridge command is
+`thinkpixeltg-mcp --endpoint https://thinkpixeltg-mcp.thinkpixel-tg.svc.cluster.local:8443/mcp`.
+Give the sandbox only the DNS and TCP access it needs. Keep the egress
+credential and AG client identity in the gateway's mounts.
 
-### Set the homelab timeout profile
-
-The prepare Job and per-Run TG Pod read environment settings from the optional
-`tg-demo-timeouts` ConfigMap. Set the same MCP dispatch value on the AR
-controller so it passes that value to the bridge. Changes apply to new Pods
-and Attempts. Existing images accept the new values at startup.
-
-| Environment variable | Default | Slow homelab |
-|---|---|---|
-| `TPTG_MCP_REQUEST_TIMEOUT` | `10s` | `40s` |
-| `TPTG_DEMO_AG_TIMEOUT` | `5s` | `20s` |
-| `TPTG_DEMO_GITHUB_TIMEOUT` | `5s` | `8s` |
-| `TPTG_DATABASE_STATEMENT_TIMEOUT` | `5s` | `12s` |
-| `TPTG_DATABASE_LOCK_TIMEOUT` | `2s` | `5s` |
-| `TPTG_DEMO_READ_VERSION` | `1.0.0` | `1.0.1` |
-| `TPTG_DEMO_READ_DEADLINE` | `5s` | `25s` |
-
-Use Go durations, such as `40s`. MCP, AG, GitHub and catalog read budgets
-accept whole milliseconds from one second to two minutes. Choose an MCP
-budget that covers the AG and GitHub waits plus database work. The bridge
-derives its response and round-trip deadlines from the MCP setting.
-
-An AG transport timeout above five seconds requires a corresponding published
-read deadline. Configure both read version and read deadline before running
-`demo prepare`, and have AG review that exact new version. Preparing a
-different definition for a published version fails. The comment tool
-continues to use its original published version and decision bounds.
-
-If AG activates a Run-specific policy after admission, set
-`TPTG_HOMELAB_POLICY_FILE` to an operator-owned mode `0600` JSON file with
-`run_id` and the newer `policy_version`. The hook uses the override only for
-that Run's Seam B calls. AR retains the policy version issued with the grant.
-
-The operator can keep GitHub CLI credentials on the workstation by running
-`github-relay.py` behind a temporary SSH reverse tunnel. Its HTTPS certificate
-must validate for the configured control-plane IP. Put only its public CA in
-`tg-github-relay-ca` (key `ca.crt`) and its separate random bearer in
-`tg-scratch-github` (key `token`). Store exactly the 43 base64url bearer bytes
-without a trailing newline. The development credential provider reads the
-mounted file byte for byte. Set `TPTG_HOMELAB_RELAY=1` for the hook,
-which permits egress to the relay on `10.10.10.10:54466`. The relay accepts
-only the reviewed scratch PR read by default. For the approved comment proof,
-use a protected, new `--write-marker` path to allow one POST of the exact demo
-body. If the POST outcome is uncertain, check the PR before permitting a new
-write. Stop the tunnel and relay and remove their projected resources after
-the smoke test.
-
-See the [deployment evidence](../homelab-deployment-evidence.md) for the
-verified image digest and installation results.
+Tune the [runtime settings](configuration.md) in the fixture JSON, or supply
+environment overrides using the `tg-runtime-settings` ConfigMap. Keep the
+bridge's request and framing budgets aligned. The same image handles these
+settings on the next launch.

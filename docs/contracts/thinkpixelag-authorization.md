@@ -51,11 +51,11 @@ spelling. It accepts both the quoted Seam B response profile and the exact older
 unquoted response profile. TG verifies the wire context digest as `sha256:<hex>` and stores its
 32-byte value in the authorization ledger.
 
-For the scratch demo, `TPTG_DEMO_AG_TIMEOUT` configures transport wait at
-deployment time. The adapter still caps that wait at the published tool
-deadline and call context. A different read deadline requires preparing
-and authorizing a new `github.pull.get` version. The configured wait does
-not change the policy decision, its lease binding or its expiry.
+Configure transport wait with `authorization.timeout` or
+`TPTG_AUTHORIZATION_TIMEOUT`. The adapter still caps the wait at the published
+tool deadline and the call context. A different tool deadline requires a
+reviewed catalog version and corresponding AG authorization. The configured wait
+does not change the decision, its lease binding, or its expiry.
 
 Stable initial reason codes include `allowed`, `policy_denied`, `run_inactive`,
 `agent_version_denied`, `tool_denied`, `resource_denied`, `budget_exhausted`,

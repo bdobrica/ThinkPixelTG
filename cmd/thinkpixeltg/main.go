@@ -15,7 +15,7 @@ import (
 	httpadapter "github.com/bdobrica/ThinkPixelTG/internal/adapters/http"
 	postgresadapter "github.com/bdobrica/ThinkPixelTG/internal/adapters/postgres"
 	"github.com/bdobrica/ThinkPixelTG/internal/config"
-	"github.com/bdobrica/ThinkPixelTG/internal/demo"
+	"github.com/bdobrica/ThinkPixelTG/internal/gateway"
 	"github.com/bdobrica/ThinkPixelTG/internal/telemetry"
 )
 
@@ -36,11 +36,6 @@ func main() {
 }
 
 func run() error {
-	if len(os.Args) > 1 && os.Args[1] == "demo" {
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		return demo.Run(ctx, os.Args[2:], os.Stdout)
-	}
 	cfg, err := config.Load(os.Args[1:], os.Environ())
 	if err != nil {
 		return fmt.Errorf("configuration: %w", err)
@@ -59,7 +54,7 @@ func run() error {
 		defer cancel()
 		_ = observability.Shutdown(shutdownCtx)
 	}()
-	readiness := httpadapter.Readiness(func(context.Context) error { return nil })
+	options := httpadapter.Options{Config: cfg.HTTP, Logger: logger, Observability: observability}
 	if cfg.Database.URL != "" {
 		pool, openErr := postgresadapter.Open(ctx, postgresadapter.PoolConfig{
 			URL: cfg.Database.URL, MaxConnections: cfg.Database.MaxConnections, MinConnections: cfg.Database.MinConnections,
@@ -77,9 +72,19 @@ func run() error {
 			defer cancel()
 			_ = pool.Shutdown(shutdownCtx)
 		}()
-		readiness = pool.Ready
+		options.Readiness = pool.Ready
+		if cfg.RunGateway != nil {
+			handler, tlsConfig, closeConnections, err := gateway.NewRunHandler(ctx, cfg, pool)
+			if err != nil {
+				return fmt.Errorf("Run gateway: %w", err)
+			}
+			defer closeConnections()
+			options.Application = handler
+			options.TLS = tlsConfig
+			options.ApplicationTimeout = cfg.MCP.ResponseTimeout()
+		}
 	}
-	server, err := httpadapter.New(httpadapter.Options{Config: cfg.HTTP, Logger: logger, Observability: observability, Readiness: readiness})
+	server, err := httpadapter.New(options)
 	if err != nil {
 		return fmt.Errorf("HTTP server: %w", err)
 	}

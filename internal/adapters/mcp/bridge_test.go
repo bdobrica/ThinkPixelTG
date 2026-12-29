@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/bdobrica/ThinkPixelTG/internal/config"
 )
 
 func TestMCPStdioHTTPSBridge(t *testing.T) {
@@ -25,7 +27,7 @@ func TestMCPStdioHTTPSBridge(t *testing.T) {
 		want  string
 	}{{token, ProtocolVersion}, {"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA", "TG MCP transport unavailable"}} {
 		stream := &testBridgeStream{Reader: strings.NewReader(call)}
-		if err := BridgeHTTPS(t.Context(), stream, server.URL+HTTPPath, trial.token, cert, requestTimeout); err != nil {
+		if err := BridgeHTTPS(t.Context(), stream, server.URL+HTTPPath, trial.token, cert, config.Default().MCP); err != nil {
 			t.Fatal(err)
 		}
 		if result := stream.String(); !strings.Contains(result, trial.want) || !strings.Contains(result, `"id":9`) {
@@ -50,12 +52,14 @@ func TestHTTPSBridgeDeliversResponseAfterLocalStdioDeadline(t *testing.T) {
 		case <-r.Context().Done():
 		}
 	})
-	server.Config.WriteTimeout = HTTPWriteTimeout(dispatch)
+	budgets := config.Default().MCP
+	budgets.RequestTimeout = config.Duration(dispatch)
+	server.Config.WriteTimeout = budgets.ResponseTimeout()
 	server.StartTLS()
 	defer server.Close()
 	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
 	stream := &testBridgeStream{Reader: strings.NewReader(`{"jsonrpc":"2.0","id":9,"method":"server/discover","params":{` + modernMeta + "}}\n")}
-	if err := BridgeHTTPS(t.Context(), stream, server.URL+HTTPPath, token, cert, dispatch); err != nil {
+	if err := BridgeHTTPS(t.Context(), stream, server.URL+HTTPPath, token, cert, budgets); err != nil {
 		t.Fatal(err)
 	}
 	if result := stream.String(); !strings.Contains(result, ProtocolVersion) || strings.Contains(result, `"error"`) {

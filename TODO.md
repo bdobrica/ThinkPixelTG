@@ -21,13 +21,13 @@ Unless an item states otherwise, dependencies are the preceding items in the sam
 
 ---
 
-## Current demo track
+## Suite qualification
 
 Continue from Phase 5 with the compiled GitHub canary, TG-to-AG Seam B, and
 MCP-001 through MCP-005 via the Codex stdio bridge. The homelab uses the ARM64
 image, dedicated PostgreSQL and a private MCP HTTPS endpoint for one governed
-AR Attempt. Phases 6–8 and the remaining production MCP work stay on the
-release track. See the
+AR Attempt. Phases 6–8 and the remaining MCP work stay in their planned sequence. The
+qualification fixture uses the standard gateway and runtime configuration. See the
 [scratch PR runbook](docs/operations/github-mcp-demo.md) and
 [homelab deployment](docs/operations/homelab.md).
 

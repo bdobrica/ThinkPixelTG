@@ -1,100 +1,113 @@
-# Scratch GitHub PR and Codex MCP demo
+# Scratch GitHub PR qualification
 
-The compiled TG demo runs the real GitHub adapters for one operator-selected
-scratch PR. Use a dedicated TG PostgreSQL database and retain it across
-restarts. The database holds the invocation claims that prevent a second
-provider write with the same logical call ID.
+Run the standard gateway with a tenant, a live governed AG Run, and reviewed
+tool versions. Supply the scratch repository, PR number, and any approved
+canary body as fixture data outside TG. The workflow uses stateless MCP over
+HTTPS and the standard Codex stdio bridge.
 
-## Prepare the gateway
+## Prepare the fixture
 
-On Linux, build with `make build`. Set `TPTG_DATABASE_URL` in the trusted TG
-process environment. Create a private operator settings file. The identifiers in
-this example stand for values supplied by the deployment.
+Run `migrate` with the deployment's PostgreSQL migration role. Publish reviewed
+GitHub tool versions and expose them to the qualification tenant. The external
+[fixture catalog script](../../test/fixtures/github/catalog.py) prepares those
+records in a disposable database or tenant. Its output is a single PostgreSQL
+transaction and asserts that any existing published version matches the fixture.
+Use a fresh reviewed version when the definition differs. The runtime
+principal needs [these grants](../../deployments/kubernetes/homelab/runtime-grants.sql).
+
+```sh
+set -o pipefail
+python3 test/fixtures/github/catalog.py --tenant "$tenant_id" --selector primary \
+  --read-version 1.1.0 --read-deadline-ms 25000 \
+  --write-version 1.1.0 --write-deadline-ms 5000 |
+  psql -v ON_ERROR_STOP=1 "$migration_connection"
+```
+
+Give AG policy the exact Run, tool version, worker, normalized resource, and
+allowed action. For a live comment, authorize the canonical argument digest
+and use an explicitly approved scratch-only credential at the egress endpoint.
+TG uses the Kubernetes projected credential provider. Since GitHub does not
+accept Kubernetes service-account tokens, an external HTTPS egress endpoint
+authenticates the projected workload token and supplies its own GitHub credential.
+Pin its audience to the connector host. See the [homelab fixture](homelab.md#connect-a-governed-ar-attempt).
+
+## Configure the gateway
+
+The trusted launcher fills the Run identity and access fields. Bind the TLS
+certificate to the configured host. Substitute the actual trust paths, issuer
+and catalog records. The bearer expiry must fall within the Run deadline and
+within five minutes. Omit `side_effect_call_id` and list only non-side-effecting
+tools for read-only access.
 
 ```json
 {
-  "tenant_id": "<AG tenant UUID>",
-  "subject": "<AG Run initiator UUID>",
-  "agent_id": "<AG agent UUID>",
-  "agent_version": "sha256:<resolved agent digest>",
-  "run_id": "<AG Run UUID>",
-  "workload_id": "<AG worker principal UUID>",
-  "github_owner": "<scratch owner>",
-  "github_repository": "<scratch repository name>",
-  "github_pull_number": 1,
-  "github_credential_ref": "env:TPTG_DEV_GITHUB_TOKEN",
-  "socket": "/run/thinkpixeltg/demo/run.sock",
-  "seam_b": {
-    "endpoint": "https://ag-trusted.example:8443/v1/trusted/tools/authorize",
-    "ca_file": "/protected/ag-server-ca.pem",
-    "client_cert_file": "/protected/tg-client.pem",
-    "client_key_file": "/protected/tg-client.key",
-    "policy_profile": "stable",
-    "policy_version": "1"
+  "http": {"address": ":8443", "read_timeout": "5s"},
+  "mcp": {"request_timeout": "40s"},
+  "authorization": {"timeout": "25s"},
+  "downstream": {"request_timeout": "8s", "response_header_timeout": "8s"},
+  "run_gateway": {
+    "tenant_id": "<tenant UUID>",
+    "subject": "<Run initiator UUID>",
+    "agent_id": "<approved agent UUID>",
+    "agent_version": "sha256:<approved manifest digest>",
+    "run_id": "<Run UUID>",
+    "workload_id": "<worker principal UUID>",
+    "tools": [
+      {"id": "github.pull.get", "version": "1.1.0"},
+      {"id": "github.pull.comment", "version": "1.1.0"}
+    ],
+    "access": {
+      "host": "tg.example.internal:8443",
+      "cert_file": "/run/tg/tls.crt",
+      "key_file": "/run/tg/tls.key",
+      "token_sha256": "<SHA-256 of the opaque Run bearer>",
+      "expires_at": "<RFC3339 Run bearer expiry>",
+      "read_call_id": "qualification-read-01",
+      "side_effect_call_id": "qualification-comment-01"
+    },
+    "seam_b": {
+      "endpoint": "https://ag.example.internal:8443/v1/trusted/tools/authorize",
+      "ca_file": "/run/ag/ca.crt",
+      "client_cert_file": "/run/ag/client.crt",
+      "client_key_file": "/run/ag/client.key",
+      "policy_profile": "stable",
+      "policy_version": "<active policy activation number>"
+    },
+    "github": {
+      "endpoint": "https://10.10.10.10:54466",
+      "ca_file": "/run/egress/ca.crt",
+      "allow_private_address": true,
+      "owner": "<scratch owner>",
+      "instance_selector": "primary",
+      "credential_selector": "primary",
+      "projected_token_path": "/run/egress/token",
+      "trusted_token_issuers": ["<Kubernetes service account issuer>"],
+      "repositories": ["<owner>/<scratch repository>"]
+    }
   }
 }
 ```
 
-Set the credential in TG's development provider, using
-`env:TPTG_DEV_GITHUB_TOKEN` or `file:/protected/github-token`. A file must
-contain only the token bytes. Use a credential scoped to the scratch repository
-with read access to pull requests and permission to add an issue comment.
-Keep the credential, private mTLS key, settings and database connection under
-TG's OS identity. Give Codex access only to the bridge and its socket.
-
 ```sh
-build/thinkpixeltg demo prepare /protected/tg-demo.json
+thinkpixeltg --config /protected/tg.json
 ```
 
-Preparation applies the existing TG migrations and publishes the two compiled
-tool versions using the configured database. Existing disabled exposures stay
-disabled. The command can be run again on the same demo database.
+Provide `TPTG_DATABASE_URL` using the runtime secret store. Use
+[the runtime settings](configuration.md) to tune deployment limits without a rebuild.
 
-## Run the live canary
+## Verify the user-visible workflow
 
-```sh
-build/thinkpixeltg demo canary /protected/tg-demo.json scratch-check-0001
-```
+Configure `thinkpixeltg-mcp --endpoint HTTPS_URL` for Codex if the harness
+requires the stdio bridge. Give the bridge the Run bearer and public CA via its
+private environment and the same MCP request and framing budgets as TG. List
+the tools, invoke the exact get version on the scratch PR, and confirm the
+provider receipt and the Codex response. If the run authorizes a comment, call
+the exact comment version once and verify its expected body and count in the
+PR. Preserve the logical call ID for the same intended action. An ambiguous
+result requires independent provider inspection before issuing another write.
 
-This reads the scratch PR and posts the fixed comment `ThinkPixelTG live demo
-canary.` The supplied prefix identifies the two intended calls. The command
-prints their invocation IDs and provider receipt IDs on confirmed responses.
-Check the comment in GitHub before choosing a new prefix after an uncertain
-response. For a standalone operator canary, omit `seam_b` and use UUIDs
-and an agent digest dedicated to that local run. The explicit operator command
-then grants just the configured scratch tuple. MCP serving requires AG.
-
-## Connect Codex to the governed Run
-
-Give TG's client certificate a URI SAN that AG maps to a tenant principal with
-the `trusted-tool-authorizer` role. Supply the currently running AG Run and its
-worker principal. Use an AG policy that permits the required tool/version and
-exact resource list. For the settings above, the list is
-`["pull_number:1","repository:\"<scratch owner>/<scratch repository name>\""]`.
-TG also pins the owner in the connector configuration and credential scope. AG authorizes every new call against the active Run and lease.
-Calls requiring approval are blocked.
-
-Create the socket directory as the TG service user in a service-owned path.
-Set its group to the dedicated Codex bridge group and use mode `2750` so the
-socket inherits that group. The resulting `0660` socket authenticates the
-local channel by OS permissions. Give each Run a separate directory or socket
-and stop the listener at the end of the demo.
-
-```sh
-build/thinkpixeltg demo serve /protected/tg-demo.json
-```
-
-Register the stdio process in the Codex configuration for this Run.
-
-```toml
-[mcp_servers.thinkpixeltg]
-command = "/opt/thinkpixeltg/bin/thinkpixeltg-mcp"
-args = ["/run/thinkpixeltg/demo/run.sock"]
-```
-
-Codex discovers `github.pull.get__1.0.0` and
-`github.pull.comment__1.0.0`. A comment supplies `repository` as `owner/repo`,
-plus `pull_number`, `body` and `thinkpixel_tool_call_id`. TG returns status such as `post_tool`
-after a provider-confirmed response. Check the visible comment on the scratch PR.
-See the [MCP contract](../contracts/mcp.md) and
-[AG authorization contract](../contracts/thinkpixelag-authorization.md).
+The current MCP result is bounded status. For a provider-confirmed response,
+expect `state: post_tool`. The open-world GitHub payload stays behind the
+post-tool processing boundary. Correlate TG's invocation, the AG decision and
+the provider response separately. Retire the Run's endpoint and credential
+after verification.

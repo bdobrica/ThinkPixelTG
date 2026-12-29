@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -168,8 +169,24 @@ func (service *ToolCallService) Create(ctx context.Context, request ToolCallRequ
 	if err != nil {
 		return ToolCallResult{}, domain.NewError(domain.CodeAuthorizationDenied, "authorization constraints cannot be enforced", err)
 	}
+	if !slices.Equal(narrowed.Resources, authRequest.Resources) || !slices.Equal(narrowed.Actions, authRequest.Actions) {
+		return ToolCallResult{}, domain.NewError(domain.CodeAuthorizationDenied, "authorization does not cover the whole operation", nil)
+	}
+	if repositories := decision.Constraints.Repositories; len(repositories) != 0 {
+		repository, _ := projection.Value["repository"].(string)
+		if !slices.Contains(repositories, repository) {
+			return ToolCallResult{}, domain.NewError(domain.CodeAuthorizationDenied, "authorization does not cover the repository", nil)
+		}
+	}
+	now = domain.UTCNow(service.clock)
+	if now.Before(decision.NotBefore) || !now.Before(decision.ExpiresAt) {
+		return ToolCallResult{}, domain.NewError(domain.CodeAuthorizationDenied, "authorization is not currently valid", nil)
+	}
+	if decision.Approval.Required || decision.Approval.Mode != "" && decision.Approval.Mode != "none" || tool.Approval == domain.ApprovalAlways {
+		return ToolCallResult{}, domain.NewError(domain.CodeApprovalRequired, "tool invocation requires approval", nil)
+	}
 	decision.Constraints = narrowed
-	executionCtx, cancel := context.WithTimeout(ctx, narrowed.MaxDuration)
+	executionCtx, cancel := context.WithTimeout(ctx, min(narrowed.MaxDuration, decision.ExpiresAt.Sub(now)))
 	defer cancel()
 	lease, err := service.credentials.Resolve(executionCtx, request.Identity, tool, decision)
 	if err != nil {
@@ -179,6 +196,9 @@ func (service *ToolCallService) Create(ctx context.Context, request ToolCallRequ
 		return ToolCallResult{}, domain.NewError(domain.CodeInternal, "credential broker returned no capability", nil)
 	}
 	defer lease.Release()
+	if err := executionCtx.Err(); err != nil {
+		return ToolCallResult{}, domain.NewError(domain.CodeAuthorizationDenied, "authorization deadline elapsed before execution", err)
+	}
 	output, err := service.connector.Execute(executionCtx, ports.ConnectorRequest{InvocationID: invocation.ID, Tool: tool, CanonicalArguments: append([]byte(nil), normalized.Canonical...), ResourceProjection: append([]byte(nil), projection.Canonical...), Decision: decision, Credential: lease})
 	if err != nil {
 		return ToolCallResult{}, domain.NewError(domain.CodeConnectorError, "connector execution failed", err)

@@ -13,11 +13,13 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/bdobrica/ThinkPixelTG/internal/config"
 )
 
 // BridgeHTTPS preserves the pinned stdio protocol for clients whose native
 // HTTP transport negotiates an older revision.
-func BridgeHTTPS(ctx context.Context, stream io.ReadWriteCloser, endpoint, token string, caPEM []byte, dispatchTimeout time.Duration) error {
+func BridgeHTTPS(ctx context.Context, stream io.ReadWriteCloser, endpoint, token string, caPEM []byte, budgets config.MCP) error {
 	target, err := url.Parse(endpoint)
 	if err != nil || target.Scheme != "https" || target.Hostname() == "" || target.User != nil ||
 		target.EscapedPath() != HTTPPath || target.RawQuery != "" || target.ForceQuery || target.Fragment != "" {
@@ -32,12 +34,12 @@ func BridgeHTTPS(ctx context.Context, stream io.ReadWriteCloser, endpoint, token
 	if !roots.AppendCertsFromPEM(caPEM) {
 		return errors.New("invalid TG MCP trust root")
 	}
-	replyTimeout := HTTPWriteTimeout(dispatchTimeout)
+	replyTimeout := budgets.ResponseTimeout()
 	transport := &http.Transport{
 		TLSClientConfig:       &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
-		TLSHandshakeTimeout:   3 * time.Second,
+		TLSHandshakeTimeout:   time.Duration(budgets.SetupTimeout),
 		ResponseHeaderTimeout: replyTimeout,
-		IdleConnTimeout:       15 * time.Second,
+		IdleConnTimeout:       time.Duration(budgets.SetupTimeout + budgets.FramingTimeout),
 		MaxConnsPerHost:       1,
 	}
 	defer transport.CloseIdleConnections()
@@ -46,7 +48,7 @@ func BridgeHTTPS(ctx context.Context, stream io.ReadWriteCloser, endpoint, token
 	remote := httpsBridge{client: client, endpoint: target.String(), token: token}
 	// Allow transport setup and delivery around the server's dispatch budget.
 	// The Run and the server still cap execution independently.
-	return serveStdio(ctx, stream, HTTPReadTimeout+replyTimeout, remote.forward)
+	return serveStdio(ctx, stream, time.Duration(budgets.SetupTimeout)+replyTimeout, remote.forward)
 }
 
 type httpsBridge struct {

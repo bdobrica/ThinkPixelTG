@@ -326,3 +326,18 @@ the exact Run override. The standing TG and PostgreSQL workloads remained
 Ready. AG restored its five-minute PostgreSQL checkpoint interval with
 durability enabled. The final GitHub API queries found one closure canary and
 one earlier continuation canary, each under its own exact body.
+
+## Standard gateway qualification with external fixtures
+
+The same compiled `thinkpixeltg` command loaded the Run binding, PostgreSQL
+catalog and runtime budgets from JSON and environment. The compiled
+`thinkpixeltg-mcp` bridge listed the two published tools and received
+`post_tool` for the read and comment. An external Seam B fixture verified the
+client certificate and intentionally held its first allow response for eleven
+seconds. The configured wait carried the response through TG to the bridge.
+
+A disposable PostgreSQL 17 instance ran the normal migrations and retained two
+invocations, authorization decisions, audit events and outbox messages. The
+external connector fixture received one GET and one POST and returned HTTP
+200 and 201. Repeating the same comment call returned `existing: true` with
+no second POST. AG and GitHub were external fixtures for this qualification.

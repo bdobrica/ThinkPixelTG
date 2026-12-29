@@ -74,17 +74,8 @@ type AcquisitionRequest struct {
 // always refers to a durable invocation.
 type LogicalInvocationAcquirer struct {
 	transactor *Transactor
-	db         DBTX
+	db         AcquisitionDatabase
 	tenantID   string
-}
-
-func (a *LogicalInvocationAcquirer) acquirerDatabase() AcquisitionDatabase {
-	return acquisitionDatabase{DBTX: a.db, Beginner: a.transactor.beginner}
-}
-
-type acquisitionDatabase struct {
-	DBTX
-	Beginner
 }
 
 type AcquisitionDatabase interface {
@@ -93,7 +84,7 @@ type AcquisitionDatabase interface {
 }
 
 func NewLogicalInvocationAcquirer(database AcquisitionDatabase, tenantID string) (*LogicalInvocationAcquirer, error) {
-	transactor, err := NewTransactor(database)
+	transactor, err := serviceTransactor(database)
 	if err != nil {
 		return nil, err
 	}

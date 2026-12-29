@@ -27,6 +27,8 @@ spec:
         - name: gateway
           image: TG_IMAGE
           env:
+            - name: TPTG_MODE
+              value: production
             - name: TPTG_DATABASE_URL
               valueFrom:
                 secretKeyRef:

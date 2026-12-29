@@ -140,7 +140,7 @@ func (tools Tools) call(ctx context.Context, name string, args map[string]json.R
 			code := domain.CodeServiceUnavailable
 			if errors.As(err, &typed) {
 				switch typed.Code {
-				case domain.CodeInvalidArguments, domain.CodeReplayConflict, domain.CodeAuthorizationDenied,
+				case domain.CodeInvalidArguments, domain.CodeReplayConflict, domain.CodeAuthorizationDenied, domain.CodeApprovalRequired,
 					domain.CodeCredentialUnavailable, domain.CodeToolNotFound, domain.CodeConnectorError:
 					code = typed.Code
 				}

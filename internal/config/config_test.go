@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoadPrecedence(t *testing.T) {
@@ -70,5 +71,29 @@ func TestDatabaseConfigurationFromEnvironment(t *testing.T) {
 	}
 	if cfg.Database.MaxConnections != 7 || cfg.Database.StatementTimeout.String() != "3s" {
 		t.Fatalf("database configuration not applied: %+v", cfg.Database)
+	}
+}
+
+func TestRuntimeBudgetsUseFileAndEnvironment(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "runtime.json")
+	body := `{"http":{"read_timeout":"8s"},"mcp":{"request_timeout":"40s","framing_timeout":"6s"},"authorization":{"timeout":"20s"},"downstream":{"request_timeout":"8s"},"database":{"transaction_timeout":"25s"},"run_gateway":{}}`
+	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(nil, []string{
+		"TPTG_CONFIG_FILE=" + file, "TPTG_DATABASE_URL=postgres://db/gateway",
+		"TPTG_AUTHORIZATION_TIMEOUT=25s", "TPTG_HTTP_READ_TIMEOUT=10s",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MCP.ResponseTimeout() != 46*time.Second || cfg.Authorization.Timeout != Duration(25*time.Second) ||
+		cfg.HTTP.ReadTimeout != 10*time.Second || cfg.Database.TransactionTimeout != 25*time.Second {
+		t.Fatal("configured budget or precedence was lost")
+	}
+	if _, err := Load([]string{"--config", file}, []string{
+		"TPTG_DATABASE_URL=postgres://db/gateway", "TPTG_MCP_REQUEST_TIMEOUT=15s",
+	}); err == nil {
+		t.Fatal("accepted an MCP budget shorter than its dependencies")
 	}
 }

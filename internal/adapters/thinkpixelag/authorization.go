@@ -206,6 +206,9 @@ func (client *AuthorizationClient) AuthorizeToolInvocation(ctx context.Context, 
 	if output.Constraints.MaxDurationMS < 0 || output.Constraints.MaxDurationMS > int64((24*time.Hour)/time.Millisecond) {
 		return ports.AuthorizationDecision{}, errors.New("ThinkPixelAG returned an invalid duration bound")
 	}
+	if decision.Outcome == ports.AuthorizationAllow && output.Approval.Mode == "" {
+		return ports.AuthorizationDecision{}, errors.New("ThinkPixelAG allow decision omitted the approval mode")
+	}
 	if err := decision.ValidateFor(input); err != nil {
 		return ports.AuthorizationDecision{}, fmt.Errorf("validate ThinkPixelAG decision: %w", err)
 	}
