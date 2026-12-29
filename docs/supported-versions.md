@@ -4,7 +4,7 @@ Status: Phase 0 baseline, verified 2026-08-22
 
 | Technology/standard | RC baseline | Policy |
 |---|---|---|
-| Go | 1.27.0 toolchain/language | pin exact patch in builds; support current and previous Go major only during migration; security patches expedited |
+| Go | 1.27.5 toolchain/language | pin exact patch in builds; support current and previous Go major only during migration; security patches expedited |
 | PostgreSQL | 18.6; protocol/features compatible with PostgreSQL 17.11 where tests pass | pin image digest/current minor; PostgreSQL 18 is production baseline; test upgrades and backup/restore |
 | Valkey (optional) | 9.1.1 | pin digest; acceleration only and never authoritative; service remains correct when absent |
 | Kubernetes | 1.35-1.36 API baseline; conformance target 1.36.2 | support currently maintained minors after conformance; avoid alpha APIs |

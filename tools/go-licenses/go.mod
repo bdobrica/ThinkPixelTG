@@ -1,6 +1,6 @@
 module github.com/bdobrica/ThinkPixelTG/tools/go-licenses
 
-go 1.27.0
+go 1.27.5
 
 tool github.com/google/go-licenses
 

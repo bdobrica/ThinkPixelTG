@@ -6,9 +6,14 @@ REDOCLY_VERSION ?= 2.46.2
 GO_PACKAGES ?= ./...
 BUILD_DIR ?= build
 IMAGE ?= thinkpixeltg:dev
+IMAGE_REPO ?= quay.io/bdobrica/thinkpixeltg
+PLATFORMS ?= linux/amd64,linux/arm64
+VERSION ?= dev
+VCS_REF ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
+BUILD_DATE ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 COMPOSE ?= docker compose
 COMPOSE_FILE ?= deployments/compose/compose.yaml
-TOOLS_RUN := ./scripts/run-go-tool.sh
+TOOLS_RUN := sh ./scripts/run-go-tool.sh
 PROJECT_TMP ?= $(CURDIR)/.tmp
 export TMPDIR := $(PROJECT_TMP)
 
@@ -16,7 +21,7 @@ export TMPDIR := $(PROJECT_TMP)
 
 .PHONY: prepare tools generate generate-check fmt fmt-check lint vet test test-race \
 	test-integration test-e2e test-security test-mcp-conformance openapi-check \
-	test-phase2 test-phase3 test-phase4 test-phase4-e2e migration-test dependency-check license-check vuln-check build image container-smoke \
+	test-phase2 test-phase3 test-phase4 test-phase4-e2e migration-test dependency-check license-check vuln-check build image image-push container-smoke \
 	verify verify-phase0 compose-up compose-down compose-clean clean
 
 prepare:
@@ -117,10 +122,27 @@ build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags='-s -w' -o $(BUILD_DIR)/ ./cmd/...
 
 image:
-	$(DOCKER) build --tag $(IMAGE) .
+	$(DOCKER) build \
+		--build-arg VERSION=$(VERSION) \
+		--build-arg VCS_REF=$(VCS_REF) \
+		--build-arg BUILD_DATE=$(BUILD_DATE) \
+		--tag $(IMAGE) .
+
+image-push:
+	@test "$(VERSION)" != "dev" || (echo "Set VERSION (for example VERSION=v0.1.0-rc.1) before publishing"; exit 1)
+	$(DOCKER) buildx build \
+		--platform $(PLATFORMS) \
+		--push \
+		--provenance=mode=max \
+		--sbom=true \
+		--build-arg VERSION=$(VERSION) \
+		--build-arg VCS_REF=$(VCS_REF) \
+		--build-arg BUILD_DATE=$(BUILD_DATE) \
+		--tag $(IMAGE_REPO):$(VERSION) \
+		--tag $(IMAGE_REPO):sha-$$(git rev-parse --short=12 HEAD) .
 
 container-smoke: image
-	./scripts/container-smoke.sh $(IMAGE)
+	sh ./scripts/container-smoke.sh $(IMAGE)
 
 compose-up:
 	$(COMPOSE) --file $(COMPOSE_FILE) up --detach --wait

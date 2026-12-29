@@ -8,8 +8,25 @@ service provides health and metrics for cluster operators.
 
 ## Publish and install
 
-From a clean source revision, publish the image with the authenticated Docker
-client. Use the resulting registry digest in all Kubernetes manifests.
+From a clean source revision, publish a multi-arch (`linux/amd64,linux/arm64`)
+OCI image with SBOM and provenance attestations to `quay.io/bdobrica/thinkpixeltg`.
+Use the resulting registry digest in all Kubernetes manifests.
+
+**Via GitHub Actions (recommended for release candidates):** configure
+`QUAY_USERNAME` and `QUAY_PASSWORD` repository secrets, then either push a
+version tag (for example `git tag v0.1.0-rc.1 && git push origin v0.1.0-rc.1`)
+or trigger the `Release Image` workflow via `workflow_dispatch`. The workflow
+runs the full CI verification gate before publishing
+`quay.io/bdobrica/thinkpixeltg:<version>` and `quay.io/bdobrica/thinkpixeltg:sha-<short-sha>`
+and prints the immutable `@sha256:…` reference in the job summary.
+
+**Locally with Docker Buildx:** log in with `docker login quay.io`, then run:
+
+```sh
+make image-push VERSION=v0.1.0-rc.1
+```
+
+For an ARM64-only homelab tag from the current commit:
 
 ```sh
 rev=$(git rev-parse HEAD)

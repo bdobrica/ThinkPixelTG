@@ -1,0 +1,121 @@
+name: Release Image
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release or RC image tag (for example v0.1.0-rc.1)
+        required: true
+        type: string
+      push:
+        description: Push multi-arch image to quay.io/bdobrica/thinkpixeltg
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    name: Verification gate
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    name: Build and publish OCI image
+    needs: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      IMAGE_REPO: quay.io/bdobrica/thinkpixeltg
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Resolve release metadata
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PUSH: ${{ inputs.push }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            version="$INPUT_TAG"
+            push_flag="$INPUT_PUSH"
+          else
+            version="$REF_NAME"
+            push_flag="true"
+          fi
+          case "$version" in
+            *[!A-Za-z0-9._-]*|"")
+              echo "Invalid release tag: $version" >&2
+              exit 1
+              ;;
+          esac
+          short_sha="$(git rev-parse --short=12 HEAD)"
+          build_date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          {
+            echo "version=$version"
+            echo "short_sha=$short_sha"
+            echo "build_date=$build_date"
+            echo "push=$push_flag"
+            echo "tags=${IMAGE_REPO}:${version},${IMAGE_REPO}:sha-${short_sha}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Validate Quay credentials
+        if: steps.meta.outputs.push == 'true'
+        env:
+          QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
+          QUAY_PASSWORD: ${{ secrets.QUAY_PASSWORD }}
+        run: |
+          if [ -z "$QUAY_USERNAME" ] || [ -z "$QUAY_PASSWORD" ]; then
+            echo "QUAY_USERNAME and QUAY_PASSWORD repository secrets are required to push to $IMAGE_REPO" >&2
+            exit 1
+          fi
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to Quay
+        if: steps.meta.outputs.push == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: quay.io
+          username: ${{ secrets.QUAY_USERNAME }}
+          password: ${{ secrets.QUAY_PASSWORD }}
+
+      - name: Build and push multi-arch OCI image
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: ${{ steps.meta.outputs.push }}
+          tags: ${{ steps.meta.outputs.tags }}
+          provenance: mode=max
+          sbom: true
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+            VCS_REF=${{ github.sha }}
+            BUILD_DATE=${{ steps.meta.outputs.build_date }}
+
+      - name: Publish image digest summary
+        run: |
+          {
+            echo "## ThinkPixelTG OCI Image"
+            echo ""
+            echo "- **Version**: \`${{ steps.meta.outputs.version }}\`"
+            echo "- **Commit**: \`${{ github.sha }}\`"
+            echo "- **Platforms**: \`linux/amd64,linux/arm64\`"
+            echo "- **Pushed**: \`${{ steps.meta.outputs.push }}\`"
+            if [ "${{ steps.meta.outputs.push }}" = "true" ]; then
+              echo "- **Immutable reference**: \`${IMAGE_REPO}@${{ steps.build.outputs.digest }}\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

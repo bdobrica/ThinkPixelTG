@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.19.0@sha256:b6afd42430b15f2d2a4c5a02b919e98a525b785b1aaff16747d2f623364e39b6
-FROM --platform=$BUILDPLATFORM golang:1.27.0-alpine3.23@sha256:3747dcba41c8b0db3211fda4db61638b980e17ac5bb3c94460a975a9cfe19395 AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.25@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
 
 ARG VERSION=dev
 ARG VCS_REF=unknown
@@ -22,11 +22,13 @@ ARG VCS_REF=unknown
 ARG BUILD_DATE
 LABEL org.opencontainers.image.title="ThinkPixelTG" \
       org.opencontainers.image.description="Governed tool gateway" \
+      org.opencontainers.image.url="https://github.com/bdobrica/ThinkPixelTG" \
       org.opencontainers.image.source="https://github.com/bdobrica/ThinkPixelTG" \
+      org.opencontainers.image.documentation="https://github.com/bdobrica/ThinkPixelTG/blob/main/docs/operations/configuration.md" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.created="${BUILD_DATE}" \
-      org.opencontainers.image.licenses="UNLICENSED"
+      org.opencontainers.image.licenses="Apache-2.0"
 COPY --from=build /out/ /
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 USER 65532:65532
