@@ -1,0 +1,6 @@
+**
+!go.mod
+!go.sum
+!internal/adapters/fakes/
+!internal/adapters/fakes/*.go
+!test/fixtures/governance-fake/main.go
