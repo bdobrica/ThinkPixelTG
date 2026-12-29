@@ -84,3 +84,6 @@ kubectl -n thinkpixel-tg exec -i tg-demo-run -- /thinkpixeltg-mcp /run/tg/socket
 The one-Run Pod has a 30-minute cap. Remove it at the end of the smoke test and
 retain the database for invocation evidence. AR needs its own authenticated
 Run-bound transport before sandboxed Codex can invoke TG in the homelab.
+
+See the [deployment evidence](../homelab-deployment-evidence.md) for the
+verified image digest and installation results.

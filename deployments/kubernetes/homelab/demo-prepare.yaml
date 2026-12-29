@@ -20,6 +20,18 @@ spec:
         runAsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
+      initContainers:
+        - name: postgres-ready
+          image: docker.io/library/postgres:18.6@sha256:06cad38a5d9f5d24b4d83d86def30795d5e4b757fedbf5281172b576dedcd941
+          command:
+            - sh
+            - -ec
+            - until pg_isready -h postgres -U tg_migrator -d thinkpixeltg -t 2; do sleep 1; done
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
       containers:
         - name: prepare
           image: TG_IMAGE
