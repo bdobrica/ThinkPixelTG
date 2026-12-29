@@ -20,6 +20,11 @@ and digest, typed resource projection and digest, operation/action, connector ty
 credential is included. Raw arguments are excluded unless a separately reviewed
 policy field explicitly requires a bounded C2 projection.
 
+The wire `argument_profile` identifies the normalization and digest domain for
+the invocation. For [canonical JSON](canonical-json.md) this value is
+`tg-cjson-v1`. The catalog records `jcs-v1` as the tool's canonicalization
+metadata.
+
 ## Response
 
 AG returns strict fields: `decision_id`, matching `request_id` and context digest,
