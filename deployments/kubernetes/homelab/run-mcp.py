@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import secrets
 import shlex
+import stat
 import subprocess
 import sys
 import uuid
@@ -48,12 +49,36 @@ def cleanup(labels):
             "--ignore-not-found", "--timeout=40s", timeout=48)
 
 
+def live_policy_version(binding):
+    admit_version = str(binding["policy_version"])
+    override_path = os.environ.get("TPTG_HOMELAB_POLICY_FILE")
+    if not override_path:
+        return admit_version
+    try:
+        descriptor = os.open(override_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return admit_version
+    with os.fdopen(descriptor, "rb") as override:
+        metadata = os.fstat(override.fileno())
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.geteuid() or metadata.st_mode & 0o077:
+            raise ValueError("live policy override must be a private operator file")
+        document = json.loads(override.read(1025))
+    if set(document) != {"run_id", "policy_version"} or str(uuid.UUID(document["run_id"])) != document["run_id"]:
+        raise ValueError("invalid Run-specific live policy override")
+    if document["run_id"] != binding["run_id"]:
+        return admit_version
+    version = str(document["policy_version"])
+    if not re.fullmatch(r"[1-9][0-9]{0,18}", version) or int(version) <= int(admit_version):
+        raise ValueError("expected a newer live policy version for the matched Run")
+    return version
+
+
 def resources(binding, labels, image, token, use_relay):
     for key in ("tenant_id", "subject_id", "agent_id", "worker_id"):
         if str(uuid.UUID(binding[key])) != binding[key]:
             raise ValueError(f"{key} must be a canonical UUID")
     version = binding["version_digest"]
-    activation = str(binding["policy_version"])
+    activation = live_policy_version(binding)
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", version) or not re.fullmatch(r"[1-9][0-9]{0,18}", activation):
         raise ValueError("invalid agent version or policy activation")
     deadline = dt.datetime.fromisoformat(binding["deadline_at"])
@@ -151,6 +176,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+    except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as error:
         # Ignore child stdout/stderr. The hook's stdout is reserved for the bearer.
         raise SystemExit(f"TG MCP launcher failed ({type(error).__name__})") from None

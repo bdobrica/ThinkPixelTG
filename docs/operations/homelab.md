@@ -114,6 +114,11 @@ Invoke the hook with `--cleanup` and the same Run and Attempt IDs when the
 Attempt retires. Use `homelab-suite-read-01` and `homelab-suite-comment-01`
 as the `thinkpixel_tool_call_id` for the two demo actions.
 
+If AG activates a Run-specific policy after admission, set
+`TPTG_HOMELAB_POLICY_FILE` to an operator-owned mode `0600` JSON file with
+`run_id` and the newer `policy_version`. The hook uses the override only for
+that Run's Seam B calls. AR retains the policy version issued with the grant.
+
 The operator can keep GitHub CLI credentials on the workstation by running
 `github-relay.py` behind a temporary SSH reverse tunnel. Its HTTPS certificate
 must validate for the configured control-plane IP. Put only its public CA in
