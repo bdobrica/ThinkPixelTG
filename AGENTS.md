@@ -38,6 +38,29 @@ If the authoritative sources are ambiguous or incomplete, prefer the change that
 * Do not hand-edit generated artifacts when a source definition or generator exists. Modify the source and regenerate using the repository's documented workflow.
 * Follow existing repository conventions unless they conflict with a higher-authority source listed above.
 
+## One execution path
+
+Every capability MUST use the same application execution path in production,
+release candidates, demos, tests, and local development. Use the same supported
+entry points, runtime implementation, contracts, and enforcement boundaries.
+
+* Treat a demo as a temporary external fixture for qualifying the release or
+  release candidate. Supply inputs, test data, dependency endpoints, credentials,
+  and policy through supported configuration and APIs. Keep fixture setup,
+  orchestration, and cleanup outside the application artifact.
+* Keep demo- and test-only commands, flags, config types, environment variables,
+  runtime branches, and build tags out of the application. Exercise the same
+  application implementation in local and unpublished builds too. A separate
+  binary or image built for a fixture cannot qualify a release. Test doubles
+  may replace dependencies at existing interfaces while exercising the same
+  application code and behavior.
+* Accommodate supported deployment constraints, including slow storage and
+  limited compute, through documented runtime settings. Make operational
+  timeouts and resource limits adjustable without rebuilding binaries or images.
+  Use measured environment behavior to size nested deadlines. Give outer
+  stages enough time to receive inner results while preserving authorization,
+  expiry, cancellation, and other safety bounds.
+
 ## Repository and documentation hygiene
 
 * Keep the root `README.md` concise: purpose, status, quick start, key concepts, and links to durable documentation.
@@ -58,6 +81,15 @@ If the authoritative sources are ambiguous or incomplete, prefer the change that
 * Do not claim that a test, migration, generator, live-provider check, deployment check, or other verification step was run when it was not.
 * If verification cannot be run, state what was not verified and why.
 * If a change alters a ThinkPixel integration boundary or shared convention, update `ALIGNMENT.md` and the relevant contract documentation in the same change. Add or supersede an ADR when the architectural decision itself changes.
+
+For a change that affects a user workflow or integration, run the representative
+workflow through its normal entry points and verify the result the user
+actually receives. For demo or release qualification, use the actual release
+or candidate artifacts and the real integrations included in the claim.
+Record the artifact identities, relevant environment settings, terminal result,
+and any required external effects. Automated checks support this evidence.
+If the workflow fails or cannot be exercised, record the failing or unverified
+step and keep qualification open.
 
 ## Completing implementation
 
