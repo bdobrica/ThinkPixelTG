@@ -99,6 +99,42 @@ func (ledger *InvocationLedger) GetToolCall(ctx context.Context, identity ports.
 	return repositories.Invocations.GetToolCallView(ctx, identity.RunID, toolCallID)
 }
 
+func (ledger *InvocationLedger) UpdateInvocationState(ctx context.Context, identity ports.InvocationIdentity, invocationID, state, terminalCode string, safeResult json.RawMessage, at time.Time) error {
+	if identity.TenantID != ledger.acquirer.tenantID || invocationID == "" {
+		return nil
+	}
+	isTerminal := state == "succeeded" || state == "failed" || state == "denied" || state == "blocked" || state == "cancelled"
+	var termCode any
+	var termAt any
+	if isTerminal {
+		if terminalCode == "" {
+			terminalCode = state
+		}
+		termCode = terminalCode
+		termAt = at.UTC()
+	}
+	if _, err := ledger.acquirer.db.Exec(ctx,
+		`UPDATE invocations SET state=$1, state_version=state_version+1, terminal_code=$2, terminal_at=$3, updated_at=GREATEST(updated_at, $4) WHERE tenant_id=$5 AND invocation_id=$6`,
+		state, termCode, termAt, at.UTC(), ledger.acquirer.tenantID, invocationID,
+	); err != nil {
+		return err
+	}
+	if len(safeResult) > 0 && json.Valid(safeResult) {
+		digest := domain.DigestBytes(safeResult)
+		classification := "confirmed_success"
+		if state != "succeeded" && state != "post_tool" {
+			classification = "confirmed_failure"
+		}
+		_, _ = ledger.acquirer.db.Exec(ctx,
+			`INSERT INTO execution_results(tenant_id, invocation_id, result_digest, safe_result, classification, data_classification, created_at)
+			 VALUES($1,$2,$3,$4::jsonb,$5,'C1',$6)
+			 ON CONFLICT (tenant_id, invocation_id) DO UPDATE SET result_digest=EXCLUDED.result_digest, safe_result=EXCLUDED.safe_result, classification=EXCLUDED.classification`,
+			ledger.acquirer.tenantID, invocationID, digest[:], []byte(safeResult), classification, at.UTC(),
+		)
+	}
+	return nil
+}
+
 func portInvocation(value Invocation) ports.LogicalInvocation {
 	var argument, resource domain.Digest
 	copy(argument[:], value.ArgumentDigest)

@@ -242,6 +242,71 @@ func (r InvocationRepository) GetToolCallView(ctx context.Context, runID, toolCa
 	return value, nil
 }
 
+type RunToolCallSummary struct {
+	InvocationID string          `json:"invocation_id"`
+	RunID        string          `json:"run_id"`
+	ToolCallID   string          `json:"tool_call_id"`
+	ToolID       string          `json:"tool_id"`
+	Version      string          `json:"version"`
+	State        string          `json:"state"`
+	Result       json.RawMessage `json:"result,omitempty"`
+	ErrorCode    *string         `json:"error_code,omitempty"`
+	CreatedAt    time.Time       `json:"created_at"`
+	UpdatedAt    time.Time       `json:"updated_at"`
+}
+
+func (r InvocationRepository) ListToolCalls(ctx context.Context, runID string, limit int) ([]RunToolCallSummary, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	var (
+		query string
+		args  []any
+	)
+	if runID != "" {
+		query = `SELECT i.invocation_id::text, i.run_id, i.tool_call_id, i.tool_id, i.tool_version, i.state,
+			CASE WHEN i.state='succeeded' THEN er.safe_result ELSE NULL END,
+			i.terminal_code, i.created_at, i.updated_at
+			FROM invocations i LEFT JOIN execution_results er
+			ON er.tenant_id=i.tenant_id AND er.invocation_id=i.invocation_id
+			WHERE i.tenant_id=$1 AND i.run_id=$2
+			ORDER BY i.created_at ASC, i.invocation_id ASC LIMIT $3`
+		args = []any{r.tenantID, runID, limit}
+	} else {
+		query = `SELECT i.invocation_id::text, i.run_id, i.tool_call_id, i.tool_id, i.tool_version, i.state,
+			CASE WHEN i.state='succeeded' THEN er.safe_result ELSE NULL END,
+			i.terminal_code, i.created_at, i.updated_at
+			FROM invocations i LEFT JOIN execution_results er
+			ON er.tenant_id=i.tenant_id AND er.invocation_id=i.invocation_id
+			WHERE i.tenant_id=$1
+			ORDER BY i.created_at DESC, i.invocation_id DESC LIMIT $2`
+		args = []any{r.tenantID, limit}
+	}
+	rows, err := r.db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, repositoryError("list tool calls", err)
+	}
+	defer rows.Close()
+	items := make([]RunToolCallSummary, 0)
+	for rows.Next() {
+		var item RunToolCallSummary
+		var result []byte
+		if err := rows.Scan(&item.InvocationID, &item.RunID, &item.ToolCallID, &item.ToolID, &item.Version, &item.State, &result, &item.ErrorCode, &item.CreatedAt, &item.UpdatedAt); err != nil {
+			return nil, repositoryError("scan tool call", err)
+		}
+		if len(result) > 0 {
+			item.Result = append(json.RawMessage(nil), result...)
+		}
+		item.CreatedAt = item.CreatedAt.UTC()
+		item.UpdatedAt = item.UpdatedAt.UTC()
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, repositoryError("iterate tool calls", err)
+	}
+	return items, nil
+}
+
 type Attempt struct {
 	InvocationID                                                                                                   string
 	AttemptNo                                                                                                      int
