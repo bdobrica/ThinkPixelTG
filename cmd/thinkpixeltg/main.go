@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -125,10 +126,10 @@ func run() error {
 			errCh := make(chan error, 2)
 			go func() { errCh <- mcpServer.Run(ctx, mcpListener) }()
 			go func() { errCh <- server.Run(ctx, listener) }()
-			err = <-errCh
+			firstErr := <-errCh
 			stop()
-			<-errCh
-			if err != nil {
+			secondErr := <-errCh
+			if err = errors.Join(firstErr, secondErr); err != nil {
 				return err
 			}
 		} else if err := server.Run(ctx, listener); err != nil {

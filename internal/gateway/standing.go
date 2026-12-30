@@ -49,9 +49,9 @@ type runBindingEntry struct {
 }
 
 type standingRegistry struct {
-	mu       sync.RWMutex
-	byToken  map[[sha256.Size]byte]runBindingEntry
-	byRunID  map[string][sha256.Size]byte
+	mu      sync.RWMutex
+	byToken map[[sha256.Size]byte]runBindingEntry
+	byRunID map[string][sha256.Size]byte
 }
 
 func newStandingRegistry() *standingRegistry {

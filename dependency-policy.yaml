@@ -11,6 +11,7 @@ allowed_module_sources:
   - gonum.org
   - google.golang.org
   - gopkg.in
+  - honnef.co
   - howett.net
   - modernc.org
 licenses:

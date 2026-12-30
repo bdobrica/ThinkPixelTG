@@ -21,12 +21,12 @@ const (
 )
 
 type Config struct {
-	Mode          Mode
-	HTTP          HTTP
-	Telemetry     Telemetry
-	Database      Database
-	MCP           MCP
-	Authorization Authorization
+	Mode            Mode
+	HTTP            HTTP
+	Telemetry       Telemetry
+	Database        Database
+	MCP             MCP
+	Authorization   Authorization
 	Downstream      Downstream
 	RunGateway      *RunGateway
 	StandingGateway *StandingGateway
@@ -71,12 +71,12 @@ type Database struct {
 }
 
 type fileConfig struct {
-	Mode          *Mode           `json:"mode"`
-	HTTP          *fileHTTP       `json:"http"`
-	Telemetry     *fileTelemetry  `json:"telemetry"`
-	Database      *fileDatabase   `json:"database"`
-	MCP           json.RawMessage `json:"mcp"`
-	Authorization json.RawMessage `json:"authorization"`
+	Mode            *Mode            `json:"mode"`
+	HTTP            *fileHTTP        `json:"http"`
+	Telemetry       *fileTelemetry   `json:"telemetry"`
+	Database        *fileDatabase    `json:"database"`
+	MCP             json.RawMessage  `json:"mcp"`
+	Authorization   json.RawMessage  `json:"authorization"`
 	Downstream      json.RawMessage  `json:"downstream"`
 	RunGateway      *RunGateway      `json:"run_gateway"`
 	StandingGateway *StandingGateway `json:"standing_gateway"`

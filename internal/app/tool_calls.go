@@ -284,9 +284,10 @@ approved:
 		return ToolCallResult{}, domain.NewError(domain.CodeInternal, "connector returned an invalid public state", nil)
 	}
 	if recorder != nil {
-		if state == "post_tool" {
+		switch state {
+		case "post_tool":
 			_ = recorder.UpdateInvocationState(ctx, request.Identity, invocation.ID, "succeeded", "ok", output.Result, domain.UTCNow(service.clock))
-		} else if state == "failed" {
+		case "failed":
 			_ = recorder.UpdateInvocationState(ctx, request.Identity, invocation.ID, "failed", "downstream_rejected", nil, domain.UTCNow(service.clock))
 		}
 	}

@@ -65,18 +65,18 @@ func NewAuthorizationClient(config AuthorizationConfig) (*AuthorizationClient, e
 }
 
 type wireRequest struct {
-	RequestID           string      `json:"request_id"`
-	CurrentTime         time.Time   `json:"current_time"`
-	Context             wireContext `json:"context"`
-	ContextDigest       string      `json:"context_digest"`
-	Tool                wireTool    `json:"tool"`
-	ArgumentProfile     string      `json:"argument_profile"`
-	ArgumentDigest      string      `json:"argument_digest"`
-	ResourceDigest      string      `json:"resource_digest"`
-	Resources           []string    `json:"resources"`
-	Actions             []string    `json:"actions"`
-	Operation           string      `json:"operation"`
-	ConnectorType       string      `json:"connector_type"`
+	RequestID           string          `json:"request_id"`
+	CurrentTime         time.Time       `json:"current_time"`
+	Context             wireContext     `json:"context"`
+	ContextDigest       string          `json:"context_digest"`
+	Tool                wireTool        `json:"tool"`
+	ArgumentProfile     string          `json:"argument_profile"`
+	ArgumentDigest      string          `json:"argument_digest"`
+	ResourceDigest      string          `json:"resource_digest"`
+	Resources           []string        `json:"resources"`
+	Actions             []string        `json:"actions"`
+	Operation           string          `json:"operation"`
+	ConnectorType       string          `json:"connector_type"`
 	RequestedDeadlineMS int64           `json:"requested_deadline_ms"`
 	PolicyProfile       string          `json:"policy_profile"`
 	PolicyVersion       string          `json:"policy_version"`
