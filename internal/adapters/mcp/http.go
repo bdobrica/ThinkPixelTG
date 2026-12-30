@@ -204,3 +204,115 @@ func writeHTTPReply(w http.ResponseWriter, status int, response reply) {
 	w.WriteHeader(status)
 	_, _ = w.Write(encodeReply(response))
 }
+
+// MultiRunResolver resolves an incoming bearer token's SHA-256 digest into a
+// live Run-bound Tools instance and its expiry deadline.
+type MultiRunResolver func(tokenDigest [sha256.Size]byte) (Tools, time.Time, bool)
+
+type multiRunHTTP struct {
+	host            string
+	resolve         MultiRunResolver
+	dispatchTimeout time.Duration
+	sem             chan struct{}
+}
+
+func NewMultiRunHTTP(host string, resolve MultiRunResolver, dispatchTimeout time.Duration) http.Handler {
+	return &multiRunHTTP{
+		host:            host,
+		resolve:         resolve,
+		dispatchTimeout: dispatchTimeout,
+		sem:             make(chan struct{}, 32),
+	}
+}
+
+func (handler *multiRunHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.TLS == nil || r.Host != handler.host || len(r.Header.Values("Origin")) != 0 {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	if r.URL.EscapedPath() != HTTPPath || r.URL.RawQuery != "" || r.URL.ForceQuery {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	if len(r.Header.Values("Authorization")) != 1 {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	token, present := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !present || len(token) != base64.RawURLEncoding.EncodedLen(sha256.Size) {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	digest := sha256.Sum256([]byte(token))
+	tools, expiresAt, ok := handler.resolve(digest)
+	if !ok || !time.Now().Before(expiresAt) {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || contentType != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
+		w.WriteHeader(http.StatusUnsupportedMediaType)
+		return
+	}
+	if !acceptsMCP(r.Header.Values("Accept")) {
+		w.WriteHeader(http.StatusNotAcceptable)
+		return
+	}
+	select {
+	case handler.sem <- struct{}{}:
+		defer func() { <-handler.sem }()
+	default:
+		w.WriteHeader(http.StatusTooManyRequests)
+		return
+	}
+
+	wire, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxMessageBytes))
+	if err != nil {
+		w.WriteHeader(http.StatusRequestEntityTooLarge)
+		return
+	}
+	request, problem := decodeRequest(wire)
+	if problem != nil {
+		writeHTTPReply(w, http.StatusBadRequest, reply{ID: request.ID, Error: problem})
+		return
+	}
+	var params requestParams
+	if decode(request.Params, &params) != nil {
+		writeHTTPReply(w, http.StatusBadRequest, reply{ID: request.ID, Error: invalidParams()})
+		return
+	}
+	version, ok := matchingHeaders(r.Header, request.Method, params)
+	if !ok {
+		writeHTTPReply(w, http.StatusBadRequest, reply{ID: request.ID, Error: &rpcError{Code: -32020, Message: "MCP routing header mismatch"}})
+		return
+	}
+	if version != ProtocolVersion {
+		writeHTTPReply(w, http.StatusBadRequest, reply{ID: request.ID, Error: unsupportedVersion()})
+		return
+	}
+	if request.ID == nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	deadline := time.Now().Add(handler.dispatchTimeout)
+	if expiresAt.Before(deadline) {
+		deadline = expiresAt
+	}
+	ctx, stop := context.WithDeadline(r.Context(), deadline)
+	defer stop()
+	result, problem := tools.dispatch(ctx, request.Method, params)
+	status := http.StatusOK
+	if problem != nil && problem.Code == -32601 {
+		status = http.StatusNotFound
+	}
+	writeHTTPReply(w, status, reply{ID: request.ID, Result: result, Error: problem})
+}

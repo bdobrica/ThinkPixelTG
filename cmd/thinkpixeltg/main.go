@@ -75,7 +75,34 @@ func run() error {
 			_ = pool.Shutdown(shutdownCtx)
 		}()
 		options.Readiness = pool.Ready
-		if cfg.RunGateway != nil {
+		var mcpServer *httpadapter.Server
+		var mcpListener net.Listener
+		if cfg.StandingGateway != nil {
+			standing, err := gateway.NewStandingHandlers(ctx, cfg, pool)
+			if err != nil {
+				return fmt.Errorf("standing gateway: %w", err)
+			}
+			defer standing.Close()
+			options.Application = standing.ControlHandler
+			mcpOpts := httpadapter.Options{
+				Config:             cfg.HTTP,
+				Logger:             logger,
+				Observability:      observability,
+				Readiness:          pool.Ready,
+				Application:        standing.MCPHandler,
+				TLS:                standing.MCPTLSConfig,
+				ApplicationTimeout: cfg.MCP.ResponseTimeout(),
+			}
+			mcpOpts.Config.Address = standing.MCPAddress
+			mcpServer, err = httpadapter.New(mcpOpts)
+			if err != nil {
+				return fmt.Errorf("standing MCP server: %w", err)
+			}
+			mcpListener, err = net.Listen("tcp", standing.MCPAddress)
+			if err != nil {
+				return fmt.Errorf("listen standing MCP: %w", err)
+			}
+		} else if cfg.RunGateway != nil {
 			handler, tlsConfig, closeConnections, err := gateway.NewRunHandler(ctx, cfg, pool)
 			if err != nil {
 				return fmt.Errorf("run gateway: %w", err)
@@ -85,6 +112,30 @@ func run() error {
 			options.TLS = tlsConfig
 			options.ApplicationTimeout = cfg.MCP.ResponseTimeout()
 		}
+		server, err := httpadapter.New(options)
+		if err != nil {
+			return fmt.Errorf("HTTP server: %w", err)
+		}
+		listener, err := net.Listen("tcp", cfg.HTTP.Address)
+		if err != nil {
+			return fmt.Errorf("listen: %w", err)
+		}
+		_ = telemetry.LogEvent(ctx, logger, slog.LevelInfo, "service.started", slog.String("service.version", version), slog.String("service.commit", commit), slog.String("http.address", cfg.HTTP.Address))
+		if mcpServer != nil {
+			errCh := make(chan error, 2)
+			go func() { errCh <- mcpServer.Run(ctx, mcpListener) }()
+			go func() { errCh <- server.Run(ctx, listener) }()
+			err = <-errCh
+			stop()
+			<-errCh
+			if err != nil {
+				return err
+			}
+		} else if err := server.Run(ctx, listener); err != nil {
+			return err
+		}
+		_ = telemetry.LogEvent(context.Background(), logger, slog.LevelInfo, "service.stopped")
+		return nil
 	}
 	server, err := httpadapter.New(options)
 	if err != nil {

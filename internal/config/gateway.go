@@ -96,9 +96,35 @@ type GitHub struct {
 	InstanceSelector     string   `json:"instance_selector"`
 	CredentialSelector   string   `json:"credential_selector"`
 	ProjectedTokenPath   string   `json:"projected_token_path"`
+	StaticTokenFile      string   `json:"static_token_file,omitempty"`
 	TrustedTokenIssuers  []string `json:"trusted_token_issuers"`
 	MaximumTokenLifetime Duration `json:"maximum_token_lifetime"`
 	Repositories         []string `json:"repositories"`
+}
+
+// StandingGateway configures a long-lived multi-Run TG deployment that accepts
+// dynamic Run bindings on the control HTTP listener and serves MCP over HTTPS.
+type StandingGateway struct {
+	TenantID             string        `json:"tenant_id"`
+	MCPAddress           string        `json:"mcp_address"`
+	MCPHost              string        `json:"mcp_host"`
+	MCPCertFile          string        `json:"mcp_cert_file"`
+	MCPKeyFile           string        `json:"mcp_key_file"`
+	ControlAuthTokenFile string        `json:"control_auth_token_file"`
+	Tools                []ToolVersion `json:"tools"`
+	SeamB                SeamB         `json:"seam_b"`
+	GitHub               GitHub        `json:"github"`
+}
+
+func setStandingGateway(cfg *Config, input string) error {
+	decoder := json.NewDecoder(strings.NewReader(input))
+	decoder.DisallowUnknownFields()
+	var gateway *StandingGateway
+	if decoder.Decode(&gateway) != nil || ensureJSONEOF(decoder) != nil {
+		return errors.New("invalid standing_gateway object")
+	}
+	cfg.StandingGateway = gateway
+	return nil
 }
 
 // setRunGateway accepts the same object as the file, with whole-object
@@ -115,15 +141,15 @@ func setRunGateway(cfg *Config, input string) error {
 }
 
 func (cfg Config) validateBudgets() error {
-	for _, duration := range []Duration{cfg.MCP.RequestTimeout, cfg.MCP.FramingTimeout, cfg.MCP.SetupTimeout,
+	if cfg.MCP.RequestTimeout < Duration(time.Second) || cfg.MCP.RequestTimeout > Duration(10*time.Minute) || time.Duration(cfg.MCP.RequestTimeout)%time.Millisecond != 0 {
+		return errors.New("MCP request timeout must be whole milliseconds between 1s and 10m")
+	}
+	for _, duration := range []Duration{cfg.MCP.FramingTimeout, cfg.MCP.SetupTimeout,
 		cfg.Authorization.Timeout, cfg.Downstream.RequestTimeout, cfg.Downstream.ConnectTimeout, cfg.Downstream.ResponseHeaderTimeout,
 		cfg.Database.MigrationReadinessTimeout} {
 		if duration < Duration(time.Millisecond) || duration > Duration(2*time.Minute) || time.Duration(duration)%time.Millisecond != 0 {
 			return errors.New("runtime budgets must be whole milliseconds between 1ms and 2m")
 		}
-	}
-	if cfg.MCP.RequestTimeout < Duration(time.Second) {
-		return errors.New("MCP request timeout must be at least one second")
 	}
 	if cfg.Downstream.ConnectTimeout > cfg.Downstream.RequestTimeout || cfg.Downstream.ResponseHeaderTimeout > cfg.Downstream.RequestTimeout {
 		return errors.New("outbound connect and response header timeouts must fit the downstream request timeout")
@@ -137,9 +163,9 @@ func (cfg Config) validateBudgets() error {
 	if cfg.Downstream.MaxConnectionsPerHost < 1 || cfg.Downstream.MaxConnectionsPerHost > 250 {
 		return errors.New("downstream max connections per host must be between 1 and 250")
 	}
-	if cfg.RunGateway != nil && (strings.TrimSpace(cfg.Database.URL) == "" ||
+	if (cfg.RunGateway != nil || cfg.StandingGateway != nil) && (strings.TrimSpace(cfg.Database.URL) == "" ||
 		cfg.MCP.RequestTimeout < cfg.Authorization.Timeout+cfg.Downstream.RequestTimeout) {
-		return errors.New("run gateway requires PostgreSQL and an MCP request budget covering authorization and downstream requests")
+		return errors.New("gateway requires PostgreSQL and an MCP request budget covering authorization and downstream requests")
 	}
 	return nil
 }

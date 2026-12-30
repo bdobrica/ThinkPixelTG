@@ -27,9 +27,10 @@ type Config struct {
 	Database      Database
 	MCP           MCP
 	Authorization Authorization
-	Downstream    Downstream
-	RunGateway    *RunGateway
-	ConfigFile    string
+	Downstream      Downstream
+	RunGateway      *RunGateway
+	StandingGateway *StandingGateway
+	ConfigFile      string
 }
 
 type HTTP struct {
@@ -76,8 +77,9 @@ type fileConfig struct {
 	Database      *fileDatabase   `json:"database"`
 	MCP           json.RawMessage `json:"mcp"`
 	Authorization json.RawMessage `json:"authorization"`
-	Downstream    json.RawMessage `json:"downstream"`
-	RunGateway    *RunGateway     `json:"run_gateway"`
+	Downstream      json.RawMessage  `json:"downstream"`
+	RunGateway      *RunGateway      `json:"run_gateway"`
+	StandingGateway *StandingGateway `json:"standing_gateway"`
 }
 
 type fileHTTP struct {
@@ -234,6 +236,7 @@ func (input fileConfig) apply(cfg *Config) error {
 		cfg.Mode = *input.Mode
 	}
 	cfg.RunGateway = input.RunGateway
+	cfg.StandingGateway = input.StandingGateway
 	for _, section := range []struct {
 		name   string
 		data   json.RawMessage
@@ -377,6 +380,7 @@ var envSetters = map[string]func(*Config, string) error{
 	"TPTG_TELEMETRY_LOG_LEVEL":    func(c *Config, v string) error { c.Telemetry.LogLevel = v; return nil },
 	"TPTG_CONFIG_FILE":            func(*Config, string) error { return nil },
 	"TPTG_RUN_GATEWAY":            setRunGateway,
+	"TPTG_STANDING_GATEWAY":       setStandingGateway,
 	"TPTG_MCP_ENDPOINT":           func(c *Config, v string) error { c.MCP.Endpoint = v; return nil },
 	"TPTG_MCP_CA_FILE":            func(c *Config, v string) error { c.MCP.CAFile = v; return nil },
 	"TPTG_MCP_REQUEST_TIMEOUT":    runtimeDuration(func(c *Config) *Duration { return &c.MCP.RequestTimeout }),
