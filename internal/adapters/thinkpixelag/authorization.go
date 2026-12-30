@@ -77,9 +77,11 @@ type wireRequest struct {
 	Actions             []string    `json:"actions"`
 	Operation           string      `json:"operation"`
 	ConnectorType       string      `json:"connector_type"`
-	RequestedDeadlineMS int64       `json:"requested_deadline_ms"`
-	PolicyProfile       string      `json:"policy_profile"`
-	PolicyVersion       string      `json:"policy_version"`
+	RequestedDeadlineMS int64           `json:"requested_deadline_ms"`
+	PolicyProfile       string          `json:"policy_profile"`
+	PolicyVersion       string          `json:"policy_version"`
+	ApprovalID          string          `json:"approval_id,omitempty"`
+	ReviewSummary       json.RawMessage `json:"review_summary,omitempty"`
 }
 
 type wireContext struct {
@@ -108,8 +110,11 @@ type wireConstraints struct {
 	MaxDurationMS  int64            `json:"max_duration_ms"`
 }
 type wireApproval struct {
-	Required bool   `json:"required"`
-	Mode     string `json:"mode"`
+	Required   bool       `json:"required"`
+	Mode       string     `json:"mode"`
+	ApprovalID string     `json:"approval_id,omitempty"`
+	Status     string     `json:"status,omitempty"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
 }
 
 type wireResponse struct {
@@ -146,7 +151,8 @@ func (client *AuthorizationClient) AuthorizeToolInvocation(ctx context.Context, 
 		ContextDigest: contextDigest, Tool: wireTool{input.ToolID, input.ToolVersion, input.Risk, input.SideEffect, input.ApprovalMode, input.RetryMode},
 		ArgumentProfile: input.ArgumentProfile, ArgumentDigest: input.ArgumentDigest.String(), ResourceDigest: input.ResourceDigest.String(),
 		Resources: input.Resources, Actions: input.Actions, Operation: input.Operation, ConnectorType: input.ConnectorType,
-		RequestedDeadlineMS: input.RequestedDeadline.Milliseconds(), PolicyProfile: input.PolicyProfile, PolicyVersion: input.PolicyVersion}
+		RequestedDeadlineMS: input.RequestedDeadline.Milliseconds(), PolicyProfile: input.PolicyProfile, PolicyVersion: input.PolicyVersion,
+		ApprovalID: input.ApprovalID, ReviewSummary: input.ReviewSummary}
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return ports.AuthorizationDecision{}, fmt.Errorf("encode authorization request: %w", err)
@@ -199,7 +205,10 @@ func (client *AuthorizationClient) AuthorizeToolInvocation(ctx context.Context, 
 		Constraints: ports.AuthorizationConstraints{Repositories: output.Constraints.Repositories, Resources: output.Constraints.Resources,
 			Actions: output.Constraints.Actions, ArgumentMax: output.Constraints.ArgumentMax, MaxResultBytes: output.Constraints.MaxResultBytes,
 			MaxDuration: time.Duration(output.Constraints.MaxDurationMS) * time.Millisecond},
-		Approval: ports.ApprovalRequirement{Required: output.Approval.Required, Mode: output.Approval.Mode}, EvidenceRef: output.EvidenceRef}
+		Approval: ports.ApprovalRequirement{
+			Required: output.Approval.Required, Mode: output.Approval.Mode,
+			ApprovalID: output.Approval.ApprovalID, Status: output.Approval.Status, ExpiresAt: output.Approval.ExpiresAt,
+		}, EvidenceRef: output.EvidenceRef}
 	if decision.ContextDigest != contextDigest {
 		return ports.AuthorizationDecision{}, errors.New("ThinkPixelAG authorization context correlation mismatch")
 	}

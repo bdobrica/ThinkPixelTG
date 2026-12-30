@@ -147,7 +147,11 @@ func (tools Tools) call(ctx context.Context, name string, args map[string]json.R
 			}
 			return statusResult(map[string]any{"error_code": code}, true), nil
 		}
-		return statusResult(map[string]any{"tool_call_id": result.Invocation.ToolCallID, "state": result.State, "existing": result.Existing}, result.State == "failed" || result.State == "ambiguous"), nil
+		payload := map[string]any{"tool_call_id": result.Invocation.ToolCallID, "state": result.State, "existing": result.Existing}
+		if len(result.Result) > 0 && json.Valid(result.Result) {
+			payload["result"] = json.RawMessage(result.Result)
+		}
+		return statusResult(payload, result.State == "failed" || result.State == "ambiguous"), nil
 	}
 	return nil, &rpcError{Code: -32602, Message: "Tool version unavailable"}
 }

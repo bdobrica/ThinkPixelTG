@@ -33,6 +33,11 @@ const (
 	ReasonResourceDenied     AuthorizationReason = "resource_denied"
 	ReasonBudgetExhausted    AuthorizationReason = "budget_exhausted"
 	ReasonApprovalRequired   AuthorizationReason = "approval_required"
+	ReasonApprovalPending    AuthorizationReason = "approval_pending"
+	ReasonApprovalGranted    AuthorizationReason = "approval_granted"
+	ReasonApprovalRejected   AuthorizationReason = "approval_rejected"
+	ReasonApprovalExpired    AuthorizationReason = "approval_expired"
+	ReasonApprovalInvalid    AuthorizationReason = "approval_invalid"
 	ReasonRevoked            AuthorizationReason = "revoked"
 	ReasonDecisionStale      AuthorizationReason = "decision_stale"
 	ReasonDependencyDown     AuthorizationReason = "dependency_unavailable"
@@ -48,6 +53,8 @@ type AuthorizationRequest struct {
 	RequestedDeadline                                                             time.Duration
 	PolicyProfile                                                                 string
 	PolicyVersion                                                                 string
+	ApprovalID                                                                    string
+	ReviewSummary                                                                 []byte
 }
 
 type AuthorizationConstraints struct {
@@ -60,8 +67,11 @@ type AuthorizationConstraints struct {
 }
 
 type ApprovalRequirement struct {
-	Required bool
-	Mode     string
+	Required   bool
+	Mode       string
+	ApprovalID string
+	Status     string
+	ExpiresAt  *time.Time
 }
 
 type AuthorizationDecision struct {
@@ -101,7 +111,8 @@ func (decision AuthorizationDecision) ValidateFor(request AuthorizationRequest) 
 	}
 	if !validAuthorizationText(decision.DecisionID) || decision.RequestID != request.RequestID ||
 		!validAuthorizationText(decision.ContextDigest) || !validAuthorizationText(decision.PolicyID) ||
-		decision.PolicyVersion != request.PolicyVersion || !validAuthorizationText(decision.EvidenceRef) ||
+		(request.PolicyVersion != "current" && decision.PolicyVersion != request.PolicyVersion) ||
+		!validAuthorizationText(decision.PolicyVersion) || !validAuthorizationText(decision.EvidenceRef) ||
 		!validAuthorizationText(decision.RevocationCheckpoint) || decision.IssuedAt.IsZero() ||
 		decision.NotBefore.IsZero() || decision.ExpiresAt.IsZero() || decision.NotBefore.Before(decision.IssuedAt) ||
 		!decision.ExpiresAt.After(decision.NotBefore) {
@@ -115,8 +126,9 @@ func (decision AuthorizationDecision) ValidateFor(request AuthorizationRequest) 
 			return errors.New("authorization decision reason is unknown")
 		}
 	}
-	if decision.Outcome == AuthorizationAllow && !containsReason(decision.Reasons, ReasonAllowed) ||
-		decision.Outcome == AuthorizationDeny && containsReason(decision.Reasons, ReasonAllowed) {
+	allowedReason := containsReason(decision.Reasons, ReasonAllowed) || containsReason(decision.Reasons, ReasonApprovalGranted)
+	if decision.Outcome == AuthorizationAllow && !allowedReason ||
+		decision.Outcome == AuthorizationDeny && allowedReason {
 		return errors.New("authorization decision reasons contradict outcome")
 	}
 	return decision.Constraints.Validate()
@@ -126,6 +138,7 @@ func (reason AuthorizationReason) Valid() bool {
 	switch reason {
 	case ReasonAllowed, ReasonPolicyDenied, ReasonRunInactive, ReasonAgentVersionDenied,
 		ReasonToolDenied, ReasonResourceDenied, ReasonBudgetExhausted, ReasonApprovalRequired,
+		ReasonApprovalPending, ReasonApprovalGranted, ReasonApprovalRejected, ReasonApprovalExpired, ReasonApprovalInvalid,
 		ReasonRevoked, ReasonDecisionStale, ReasonDependencyDown, ReasonMalformedDecision:
 		return true
 	default:

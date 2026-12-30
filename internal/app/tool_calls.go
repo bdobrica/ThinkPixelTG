@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/bdobrica/ThinkPixelTG/internal/canonicaljson"
 	"github.com/bdobrica/ThinkPixelTG/internal/domain"
@@ -25,7 +26,14 @@ type ToolCallRequest struct {
 type ToolCallResult struct {
 	Invocation ports.LogicalInvocation
 	State      string
+	Result     json.RawMessage
 	Existing   bool
+}
+
+// InvocationStateRecorder is optionally implemented by the ledger to persist
+// lifecycle state transitions and safe execution results for UI/activity visibility.
+type InvocationStateRecorder interface {
+	UpdateInvocationState(ctx context.Context, identity ports.InvocationIdentity, invocationID, state, terminalCode string, safeResult json.RawMessage, at time.Time) error
 }
 
 type ToolCallQueryService struct{ reader ports.ToolCallReader }
@@ -152,6 +160,9 @@ func (service *ToolCallService) Create(ctx context.Context, request ToolCallRequ
 	// a new transport request must never replace it with its provisional UUID.
 	invocation = acquired.Invocation
 	authRequest := authorizationRequest(request.Identity, invocation, tool, projection.Value, service.policyProfile, service.policyVersion)
+	if tool.Approval != domain.ApprovalNever && len(normalized.Canonical) > 0 && len(normalized.Canonical) <= 8192 {
+		authRequest.ReviewSummary = append([]byte(nil), normalized.Canonical...)
+	}
 	decision, err := service.authorizer.AuthorizeToolInvocation(ctx, authRequest)
 	if err != nil {
 		return ToolCallResult{}, domain.NewError(domain.CodeServiceUnavailable, "authorization could not be established", err)
@@ -162,7 +173,59 @@ func (service *ToolCallService) Create(ctx context.Context, request ToolCallRequ
 	if err := service.ledger.RecordAuthorization(ctx, request.Identity, invocation.ID, decision, normalized.Digest, projection.Digest, now); err != nil {
 		return ToolCallResult{}, err
 	}
+
+	recorder, _ := service.ledger.(InvocationStateRecorder)
+	// Interactive approval hold-and-poll: when AG creates a pending tool approval,
+	// transition the invocation to waiting_for_approval and poll AG until a human
+	// approves, rejects, or the approval/context expires.
+	if decision.Outcome != ports.AuthorizationAllow && decision.Approval.Required && decision.Approval.ApprovalID != "" {
+		if recorder != nil {
+			_ = recorder.UpdateInvocationState(ctx, request.Identity, invocation.ID, "waiting_for_approval", "", nil, domain.UTCNow(service.clock))
+		}
+		pollRequest := authRequest
+		pollRequest.ApprovalID = decision.Approval.ApprovalID
+		pollRequest.ReviewSummary = nil
+		ticker := time.NewTicker(1500 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				if recorder != nil {
+					_ = recorder.UpdateInvocationState(context.Background(), request.Identity, invocation.ID, "cancelled", "approval_timeout", nil, domain.UTCNow(service.clock))
+				}
+				return ToolCallResult{}, domain.NewError(domain.CodeApprovalRequired, "tool invocation approval timed out", ctx.Err())
+			case <-ticker.C:
+				polled, pollErr := service.authorizer.AuthorizeToolInvocation(ctx, pollRequest)
+				if pollErr != nil {
+					continue
+				}
+				if err := polled.ValidateFor(pollRequest); err != nil {
+					continue
+				}
+				if polled.Outcome == ports.AuthorizationAllow {
+					decision = polled
+					_ = service.ledger.RecordAuthorization(ctx, request.Identity, invocation.ID, decision, normalized.Digest, projection.Digest, domain.UTCNow(service.clock))
+					goto approved
+				}
+				if slices.Contains(polled.Reasons, ports.ReasonApprovalPending) {
+					continue
+				}
+				if recorder != nil {
+					code := "approval_rejected"
+					if slices.Contains(polled.Reasons, ports.ReasonApprovalExpired) {
+						code = "approval_expired"
+					}
+					_ = recorder.UpdateInvocationState(ctx, request.Identity, invocation.ID, "denied", code, nil, domain.UTCNow(service.clock))
+				}
+				return ToolCallResult{}, domain.NewError(domain.CodeAuthorizationDenied, "tool invocation approval was denied or expired", nil)
+			}
+		}
+	}
+approved:
 	if decision.Outcome != ports.AuthorizationAllow {
+		if recorder != nil {
+			_ = recorder.UpdateInvocationState(ctx, request.Identity, invocation.ID, "denied", "authorization_denied", nil, domain.UTCNow(service.clock))
+		}
 		return ToolCallResult{}, domain.NewError(domain.CodeAuthorizationDenied, "tool invocation is not authorized", nil)
 	}
 	narrowed, err := NarrowAuthorizationConstraints(decision, ConstraintCeiling{Resources: authRequest.Resources, Actions: authRequest.Actions, ArgumentMax: map[string]int64{}, MaxResultBytes: tool.Limits.ResultBytes, MaxDuration: tool.Limits.Deadline})
@@ -182,14 +245,21 @@ func (service *ToolCallService) Create(ctx context.Context, request ToolCallRequ
 	if now.Before(decision.NotBefore) || !now.Before(decision.ExpiresAt) {
 		return ToolCallResult{}, domain.NewError(domain.CodeAuthorizationDenied, "authorization is not currently valid", nil)
 	}
-	if decision.Approval.Required || decision.Approval.Mode != "" && decision.Approval.Mode != "none" || tool.Approval == domain.ApprovalAlways {
+	approvalSatisfied := slices.Contains(decision.Reasons, ports.ReasonApprovalGranted)
+	if !approvalSatisfied && (decision.Approval.Required || decision.Approval.Mode != "" && decision.Approval.Mode != "none" || tool.Approval == domain.ApprovalAlways) {
 		return ToolCallResult{}, domain.NewError(domain.CodeApprovalRequired, "tool invocation requires approval", nil)
 	}
 	decision.Constraints = narrowed
+	if recorder != nil {
+		_ = recorder.UpdateInvocationState(ctx, request.Identity, invocation.ID, "executing", "", nil, now)
+	}
 	executionCtx, cancel := context.WithTimeout(ctx, min(narrowed.MaxDuration, decision.ExpiresAt.Sub(now)))
 	defer cancel()
 	lease, err := service.credentials.Resolve(executionCtx, request.Identity, tool, decision)
 	if err != nil {
+		if recorder != nil {
+			_ = recorder.UpdateInvocationState(ctx, request.Identity, invocation.ID, "failed", "credential_unavailable", nil, domain.UTCNow(service.clock))
+		}
 		return ToolCallResult{}, domain.NewError(domain.CodeCredentialUnavailable, "credential could not be resolved", err)
 	}
 	if lease == nil {
@@ -201,6 +271,9 @@ func (service *ToolCallService) Create(ctx context.Context, request ToolCallRequ
 	}
 	output, err := service.connector.Execute(executionCtx, ports.ConnectorRequest{InvocationID: invocation.ID, Tool: tool, CanonicalArguments: append([]byte(nil), normalized.Canonical...), ResourceProjection: append([]byte(nil), projection.Canonical...), Decision: decision, Credential: lease})
 	if err != nil {
+		if recorder != nil {
+			_ = recorder.UpdateInvocationState(ctx, request.Identity, invocation.ID, "failed", "connector_error", nil, domain.UTCNow(service.clock))
+		}
 		return ToolCallResult{}, domain.NewError(domain.CodeConnectorError, "connector execution failed", err)
 	}
 	if !validConnectorEvidence(output.Evidence) {
@@ -210,9 +283,14 @@ func (service *ToolCallService) Create(ctx context.Context, request ToolCallRequ
 	if !ok {
 		return ToolCallResult{}, domain.NewError(domain.CodeInternal, "connector returned an invalid public state", nil)
 	}
-	// Connector content is open-world and remains inside the application until
-	// output-schema and mandatory post-tool processing finalize it.
-	return ToolCallResult{Invocation: invocation, State: state}, nil
+	if recorder != nil {
+		if state == "post_tool" {
+			_ = recorder.UpdateInvocationState(ctx, request.Identity, invocation.ID, "succeeded", "ok", output.Result, domain.UTCNow(service.clock))
+		} else if state == "failed" {
+			_ = recorder.UpdateInvocationState(ctx, request.Identity, invocation.ID, "failed", "downstream_rejected", nil, domain.UTCNow(service.clock))
+		}
+	}
+	return ToolCallResult{Invocation: invocation, State: state, Result: append(json.RawMessage(nil), output.Result...)}, nil
 }
 
 func validConnectorEvidence(evidence ports.ConnectorEvidence) bool {
