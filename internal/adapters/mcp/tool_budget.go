@@ -13,15 +13,32 @@ import (
 
 const (
 	ToolBudgetPath    = "/mcp/tool-budget/v1"
+	ReplayBudgetPath  = "/mcp/tool-budget/v2"
 	BoundedToolCallID = "bounded-run-call-v1"
 )
+
+// ReplayCoverage reports the coverage of the configured recording. The MCP
+// handler serializes calls with the final receipt.
+type ReplayCoverage interface {
+	Digest() string
+	Status() string
+	Miss()
+}
 
 // ToolBudget observes the durable slot already enforced by the Run's call ID.
 type ToolBudget struct {
 	CallID string
+	Replay ReplayCoverage
 	Query  interface {
 		GetToolCall(context.Context, ports.InvocationIdentity, string) (ports.ToolCallView, error)
 	}
+}
+
+func (b ToolBudget) path() string {
+	if b.Replay != nil {
+		return ReplayBudgetPath
+	}
+	return ToolBudgetPath
 }
 
 func (handler *runHTTP) serveToolBudget(w http.ResponseWriter, r *http.Request) {
@@ -39,13 +56,22 @@ func (handler *runHTTP) serveToolBudget(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	receipt := struct {
-		Version  string    `json:"schema_version"`
-		Run      string    `json:"run_id"`
-		Limit    int       `json:"tool_calls_limit"`
-		Used     *int      `json:"tool_calls_used,omitempty"`
-		Deadline time.Time `json:"expires_at"`
-		Closed   bool      `json:"closed"`
-	}{"1.0.0", handler.tools.Identity.RunID, 1, nil, handler.expiresAt, handler.budgetClosed.Load() || !time.Now().Before(handler.expiresAt)}
+		Version         string    `json:"schema_version"`
+		Run             string    `json:"run_id"`
+		Limit           int       `json:"tool_calls_limit"`
+		Used            *int      `json:"tool_calls_used,omitempty"`
+		Deadline        time.Time `json:"expires_at"`
+		Closed          bool      `json:"closed"`
+		RecordingDigest string    `json:"recording_digest,omitempty"`
+		PlaybackStatus  string    `json:"playback_status,omitempty"`
+	}{
+		Version: "1.0.0", Run: handler.tools.Identity.RunID, Limit: 1, Deadline: handler.expiresAt,
+		Closed: handler.budgetClosed.Load() || !time.Now().Before(handler.expiresAt),
+	}
+	if replay := handler.budget.Replay; replay != nil {
+		receipt.Version = "2.0.0"
+		receipt.RecordingDigest = replay.Digest()
+	}
 	if r.Method == http.MethodPost {
 		handler.budgetClosed.Store(true)
 		// Stop admitting MCP operations first, then wait for the in-flight
@@ -68,6 +94,9 @@ func (handler *runHTTP) serveToolBudget(w http.ResponseWriter, r *http.Request) 
 			used = 0
 		}
 		receipt.Used = &used
+		if replay := handler.budget.Replay; replay != nil {
+			receipt.PlaybackStatus = replay.Status()
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(receipt)

@@ -42,6 +42,7 @@ func NewRunHTTP(tools Tools, host string, tokenDigest [sha256.Size]byte, expires
 	}
 	if len(budget) == 1 {
 		handler.budget = &budget[0]
+		handler.tools.replay = budget[0].Replay
 	}
 	return handler
 }
@@ -52,7 +53,7 @@ func (handler *runHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	if r.URL.EscapedPath() == ToolBudgetPath && handler.budget != nil {
+	if handler.budget != nil && r.URL.EscapedPath() == handler.budget.path() {
 		handler.serveToolBudget(w, r)
 		return
 	}
@@ -207,7 +208,7 @@ func writeHTTPReply(w http.ResponseWriter, status int, response reply) {
 
 // MultiRunResolver resolves an incoming bearer token's SHA-256 digest into a
 // live Run-bound Tools instance and its expiry deadline.
-type MultiRunResolver func(tokenDigest [sha256.Size]byte) (Tools, time.Time, bool)
+type MultiRunResolver func(tokenDigest [sha256.Size]byte) (Tools, time.Time, http.Handler, bool)
 
 type multiRunHTTP struct {
 	host            string
@@ -231,7 +232,7 @@ func (handler *multiRunHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	if r.URL.EscapedPath() != HTTPPath || r.URL.RawQuery != "" || r.URL.ForceQuery {
+	if (r.URL.EscapedPath() != HTTPPath && r.URL.EscapedPath() != ReplayBudgetPath) || r.URL.RawQuery != "" || r.URL.ForceQuery {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
@@ -247,10 +248,26 @@ func (handler *multiRunHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	digest := sha256.Sum256([]byte(token))
-	tools, expiresAt, ok := handler.resolve(digest)
-	if !ok || !time.Now().Before(expiresAt) {
+	tools, expiresAt, bounded, ok := handler.resolve(digest)
+	if !ok || bounded == nil && !time.Now().Before(expiresAt) {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	select {
+	case handler.sem <- struct{}{}:
+		defer func() { <-handler.sem }()
+	default:
+		w.WriteHeader(http.StatusTooManyRequests)
+		return
+	}
+
+	if bounded != nil {
+		bounded.ServeHTTP(w, r)
+		return
+	}
+	if r.URL.EscapedPath() != HTTPPath {
+		w.WriteHeader(http.StatusNotFound)
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -265,13 +282,6 @@ func (handler *multiRunHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if !acceptsMCP(r.Header.Values("Accept")) {
 		w.WriteHeader(http.StatusNotAcceptable)
-		return
-	}
-	select {
-	case handler.sem <- struct{}{}:
-		defer func() { <-handler.sem }()
-	default:
-		w.WriteHeader(http.StatusTooManyRequests)
 		return
 	}
 

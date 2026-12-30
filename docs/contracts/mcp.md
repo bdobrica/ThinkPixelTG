@@ -118,3 +118,27 @@ it was unused. The caller must keep the gateway isolated to the same Run and
 retire the Run when it finishes. If the gateway process restarts, the durable
 invocation keeps the slot from being allocated again. The old token also
 expires at its configured cutoff.
+
+## Recorded one-call budget receipt
+
+A recording-only standing gateway accepts trusted Run bindings at
+`POST /v1/trusted/run-bindings` with `replay_recording_digest`, the exact
+`sha256:` digest of the configured XP 1.2.0 recording. The binding requires
+the pinned tool, a finite Run deadline, and control authentication. A
+gateway configured with a live connector rejects a replay digest.
+
+The Run bearer authenticates `GET` and `POST /mcp/tool-budget/v2`.
+The v2 response includes the v1 budget fields with
+`schema_version: "2.0.0"` and the immutable `recording_digest`.
+The open response omits `playback_status`. Closing the slot waits for
+in-flight work, includes the durable `tool_calls_used` count, and
+sets `playback_status` to one of the following values.
+
+- `matched` means the authorized invocation consumed the exact interaction.
+- `diverged` means the runtime attempted an uncovered call.
+- `unconsumed` means the recording remains unused.
+
+The existing call ID, immutable catalog, argument normalization, invocation
+ledger, and AG authorization apply before serving a recorded response.
+An uncovered call yields no recorded payload. A recording-only gateway
+does not initialize live connector or credential dependencies.

@@ -84,3 +84,8 @@ All ThinkPixel integrations must remain optional/configurable where standalone o
 ## Definition of an aligned change
 
 A change is aligned when it preserves this repository's ownership boundary, follows accepted ADRs/contracts, keeps integrations replaceable, updates durable documentation with behavior, and passes the repository's documented verification gates. Changes to the cross-repository boundary should include contract/conformance coverage rather than relying only on prose.
+
+In recorded playback TG reads the operator-provisioned recording, applies
+normal Run-scoped tool authorization and controls, and reports coverage in
+the versioned budget receipt. AR binds the Run and observes the receipt.
+XP owns publication, trial selection, and evaluation.

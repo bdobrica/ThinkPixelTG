@@ -93,7 +93,20 @@ type ToolCallService struct {
 }
 
 func NewToolCallService(tools ports.InvocationToolResolver, ledger ports.InvocationLedger, authorizer ports.Authorizer, credentials ports.CredentialBroker, connector ports.ConnectorExecutor, validator *schema.Validator, clock domain.Clock, newID func() (domain.UUID, error), policyProfile, policyVersion string) (*ToolCallService, error) {
-	if tools == nil || ledger == nil || authorizer == nil || credentials == nil || connector == nil || validator == nil || clock == nil || newID == nil || policyProfile == "" || policyVersion == "" {
+	if credentials == nil {
+		return nil, errors.New("live tool-call service requires a credential broker")
+	}
+	return newToolCallService(tools, ledger, authorizer, credentials, connector, validator, clock, newID, policyProfile, policyVersion)
+}
+
+// NewRecordedToolCallService uses the same invocation service with a recorded
+// executor. Recorded execution never leases a downstream credential.
+func NewRecordedToolCallService(tools ports.InvocationToolResolver, ledger ports.InvocationLedger, authorizer ports.Authorizer, playback ports.ConnectorExecutor, validator *schema.Validator, clock domain.Clock, newID func() (domain.UUID, error), policyProfile, policyVersion string) (*ToolCallService, error) {
+	return newToolCallService(tools, ledger, authorizer, nil, playback, validator, clock, newID, policyProfile, policyVersion)
+}
+
+func newToolCallService(tools ports.InvocationToolResolver, ledger ports.InvocationLedger, authorizer ports.Authorizer, credentials ports.CredentialBroker, connector ports.ConnectorExecutor, validator *schema.Validator, clock domain.Clock, newID func() (domain.UUID, error), policyProfile, policyVersion string) (*ToolCallService, error) {
+	if tools == nil || ledger == nil || authorizer == nil || connector == nil || validator == nil || clock == nil || newID == nil || policyProfile == "" || policyVersion == "" {
 		return nil, errors.New("tool-call service dependencies are required")
 	}
 	return &ToolCallService{tools: tools, ledger: ledger, authorizer: authorizer, credentials: credentials, connector: connector, validator: validator, clock: clock, newID: newID, policyProfile: policyProfile, policyVersion: policyVersion}, nil
@@ -255,17 +268,20 @@ approved:
 	}
 	executionCtx, cancel := context.WithTimeout(ctx, min(narrowed.MaxDuration, decision.ExpiresAt.Sub(now)))
 	defer cancel()
-	lease, err := service.credentials.Resolve(executionCtx, request.Identity, tool, decision)
-	if err != nil {
-		if recorder != nil {
-			_ = recorder.UpdateInvocationState(ctx, request.Identity, invocation.ID, "failed", "credential_unavailable", nil, domain.UTCNow(service.clock))
+	var lease ports.CredentialCapability
+	if service.credentials != nil {
+		lease, err = service.credentials.Resolve(executionCtx, request.Identity, tool, decision)
+		if err != nil {
+			if recorder != nil {
+				_ = recorder.UpdateInvocationState(ctx, request.Identity, invocation.ID, "failed", "credential_unavailable", nil, domain.UTCNow(service.clock))
+			}
+			return ToolCallResult{}, domain.NewError(domain.CodeCredentialUnavailable, "credential could not be resolved", err)
 		}
-		return ToolCallResult{}, domain.NewError(domain.CodeCredentialUnavailable, "credential could not be resolved", err)
+		if lease == nil {
+			return ToolCallResult{}, domain.NewError(domain.CodeInternal, "credential broker returned no capability", nil)
+		}
+		defer lease.Release()
 	}
-	if lease == nil {
-		return ToolCallResult{}, domain.NewError(domain.CodeInternal, "credential broker returned no capability", nil)
-	}
-	defer lease.Release()
 	if err := executionCtx.Err(); err != nil {
 		return ToolCallResult{}, domain.NewError(domain.CodeAuthorizationDenied, "authorization deadline elapsed before execution", err)
 	}

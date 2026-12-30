@@ -25,6 +25,7 @@ type Tools struct {
 	// Identity comes from the authenticated transport or trusted local launcher.
 	Identity ports.InvocationIdentity
 	callIDs  *runCallIDs
+	replay   ReplayCoverage
 }
 
 // runCallIDs bounds the Run to one read and one write identity. TG's invocation
@@ -128,6 +129,9 @@ func (tools Tools) call(ctx context.Context, name string, args map[string]json.R
 				allowed = tools.callIDs.write
 			}
 			if callID != allowed {
+				if tools.replay != nil {
+					tools.replay.Miss()
+				}
 				return statusResult(map[string]any{"error_code": domain.CodeAuthorizationDenied}, true), nil
 			}
 		}
@@ -139,6 +143,9 @@ func (tools Tools) call(ctx context.Context, name string, args map[string]json.R
 			var typed *domain.Error
 			code := domain.CodeServiceUnavailable
 			if errors.As(err, &typed) {
+				if tools.replay != nil && (typed.Code == domain.CodeInvalidArguments || typed.Code == domain.CodeReplayConflict) {
+					tools.replay.Miss()
+				}
 				switch typed.Code {
 				case domain.CodeInvalidArguments, domain.CodeReplayConflict, domain.CodeAuthorizationDenied, domain.CodeApprovalRequired,
 					domain.CodeCredentialUnavailable, domain.CodeToolNotFound, domain.CodeConnectorError:
@@ -147,11 +154,18 @@ func (tools Tools) call(ctx context.Context, name string, args map[string]json.R
 			}
 			return statusResult(map[string]any{"error_code": code}, true), nil
 		}
+		if tools.replay != nil && result.Existing {
+			tools.replay.Miss()
+			return statusResult(map[string]any{"error_code": domain.CodeReplayConflict}, true), nil
+		}
 		payload := map[string]any{"tool_call_id": result.Invocation.ToolCallID, "state": result.State, "existing": result.Existing}
 		if len(result.Result) > 0 && json.Valid(result.Result) {
 			payload["result"] = json.RawMessage(result.Result)
 		}
 		return statusResult(payload, result.State == "failed" || result.State == "ambiguous"), nil
+	}
+	if tools.replay != nil {
+		tools.replay.Miss()
 	}
 	return nil, &rpcError{Code: -32602, Message: "Tool version unavailable"}
 }

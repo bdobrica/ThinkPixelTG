@@ -46,22 +46,26 @@ type runBindingEntry struct {
 	identity  ports.InvocationIdentity
 	tools     mcp.Tools
 	expiresAt time.Time
+	budget    *mcp.ToolBudget
+	handler   http.Handler
 }
 
 type standingRegistry struct {
-	mu      sync.RWMutex
-	byToken map[[sha256.Size]byte]runBindingEntry
-	byRunID map[string][sha256.Size]byte
+	mu         sync.RWMutex
+	byToken    map[[sha256.Size]byte]runBindingEntry
+	byRunID    map[string][sha256.Size]byte
+	replayRuns map[string]time.Time
 }
 
 func newStandingRegistry() *standingRegistry {
 	return &standingRegistry{
-		byToken: make(map[[sha256.Size]byte]runBindingEntry),
-		byRunID: make(map[string][sha256.Size]byte),
+		byToken:    make(map[[sha256.Size]byte]runBindingEntry),
+		byRunID:    make(map[string][sha256.Size]byte),
+		replayRuns: make(map[string]time.Time),
 	}
 }
 
-func (r *standingRegistry) register(entry runBindingEntry) (string, error) {
+func (r *standingRegistry) register(entry runBindingEntry, host string, timeout time.Duration) (string, error) {
 	raw := make([]byte, sha256.Size)
 	if _, err := rand.Read(raw); err != nil {
 		return "", err
@@ -72,10 +76,23 @@ func (r *standingRegistry) register(entry runBindingEntry) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for k, existing := range r.byToken {
-		if !now.Before(existing.expiresAt) {
+		if !now.Before(existing.expiresAt.Add(time.Minute)) {
 			delete(r.byToken, k)
 			delete(r.byRunID, existing.identity.RunID)
 		}
+	}
+	for id, expiry := range r.replayRuns {
+		if !now.Before(expiry) {
+			delete(r.replayRuns, id)
+		}
+	}
+	if entry.budget != nil {
+		if _, exists := r.replayRuns[entry.identity.RunID]; exists {
+			return "", errors.New("recorded Run already bound")
+		}
+		r.replayRuns[entry.identity.RunID] = entry.expiresAt.Add(time.Minute)
+		entry.handler = mcp.NewRunHTTP(entry.tools, host, digest, entry.expiresAt,
+			entry.budget.CallID, "", timeout, *entry.budget)
 	}
 	if oldDigest, ok := r.byRunID[entry.identity.RunID]; ok {
 		delete(r.byToken, oldDigest)
@@ -94,14 +111,14 @@ func (r *standingRegistry) revoke(runID string) {
 	}
 }
 
-func (r *standingRegistry) resolve(digest [sha256.Size]byte) (mcp.Tools, time.Time, bool) {
+func (r *standingRegistry) resolve(digest [sha256.Size]byte) (mcp.Tools, time.Time, http.Handler, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	entry, ok := r.byToken[digest]
 	if !ok {
-		return mcp.Tools{}, time.Time{}, false
+		return mcp.Tools{}, time.Time{}, nil, false
 	}
-	return entry.tools, entry.expiresAt, true
+	return entry.tools, entry.expiresAt, entry.handler, true
 }
 
 type staticFileCapability struct {
@@ -213,7 +230,19 @@ func NewStandingHandlers(ctx context.Context, cfg config.Config, pool *postgres.
 		return StandingHandlers{}, err
 	}
 	clock := domain.SystemClock{}
-	execution, closeGitHub, err := newStandingGitHubExecution(cfg, sg.TenantID, sg.GitHub, definitions, clock)
+	var execution connectorExecution
+	closeGitHub := func() {}
+	var recorded *recording
+	if sg.ReplayRecordingFile != "" {
+		if len(definitions) != 1 || len(controlToken) == 0 || sg.GitHub.Endpoint != "" ||
+			sg.GitHub.StaticTokenFile != "" || sg.GitHub.ProjectedTokenPath != "" {
+			closeAG()
+			return StandingHandlers{}, errors.New("recorded playback requires one pinned tool, trusted control authentication, and no live provider")
+		}
+		recorded, err = loadRecording(sg.ReplayRecordingFile, definitions[0], validator)
+	} else {
+		execution, closeGitHub, err = newStandingGitHubExecution(cfg, sg.TenantID, sg.GitHub, definitions, clock)
+	}
 	if err != nil {
 		closeAG()
 		return StandingHandlers{}, err
@@ -261,14 +290,15 @@ func NewStandingHandlers(ctx context.Context, cfg config.Config, pool *postgres.
 
 	mux.HandleFunc("POST /v1/trusted/run-bindings", requireControlAuth(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			TenantID     string               `json:"tenant_id"`
-			Subject      string               `json:"subject"`
-			AgentID      string               `json:"agent_id"`
-			AgentVersion string               `json:"agent_version"`
-			RunID        string               `json:"run_id"`
-			WorkloadID   string               `json:"workload_id"`
-			ExpiresAt    time.Time            `json:"expires_at"`
-			Tools        []config.ToolVersion `json:"tools,omitempty"`
+			TenantID              string               `json:"tenant_id"`
+			Subject               string               `json:"subject"`
+			AgentID               string               `json:"agent_id"`
+			AgentVersion          string               `json:"agent_version"`
+			RunID                 string               `json:"run_id"`
+			WorkloadID            string               `json:"workload_id"`
+			ExpiresAt             time.Time            `json:"expires_at"`
+			Tools                 []config.ToolVersion `json:"tools,omitempty"`
+			ReplayRecordingDigest string               `json:"replay_recording_digest,omitempty"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
 			http.Error(w, `{"error":"invalid json"}`, http.StatusBadRequest)
@@ -281,7 +311,20 @@ func NewStandingHandlers(ctx context.Context, cfg config.Config, pool *postgres.
 			http.Error(w, `{"error":"missing identity fields"}`, http.StatusBadRequest)
 			return
 		}
-		if req.ExpiresAt.IsZero() || !req.ExpiresAt.After(time.Now()) {
+		now := time.Now()
+		if recorded != nil {
+			runID, parseErr := domain.ParseUUID(req.RunID)
+			if req.ReplayRecordingDigest != recorded.digest || parseErr != nil || runID == (domain.UUID{}) ||
+				runID.String() != req.RunID || !req.ExpiresAt.After(now) ||
+				req.ExpiresAt.After(now.Add(5*time.Minute)) || len(req.Tools) != 0 {
+				http.Error(w, `{"error":"invalid recorded Run binding"}`, http.StatusUnprocessableEntity)
+				return
+			}
+		} else if req.ReplayRecordingDigest != "" {
+			http.Error(w, `{"error":"recorded playback unavailable"}`, http.StatusUnprocessableEntity)
+			return
+		}
+		if req.ExpiresAt.IsZero() || !req.ExpiresAt.After(now) {
 			req.ExpiresAt = time.Now().UTC().Add(10 * time.Minute)
 		}
 		versions := make(map[string]string, len(defaultVersions))
@@ -318,8 +361,28 @@ func NewStandingHandlers(ctx context.Context, cfg config.Config, pool *postgres.
 		if policyVer == "" {
 			policyVer = "current"
 		}
-		calls, err := app.NewToolCallService(cat, ledger, authorizer, execution, execution, validator, clock,
-			func() (domain.UUID, error) { return domain.NewUUIDv7(clock) }, sg.SeamB.PolicyProfile, policyVer)
+		var calls *app.ToolCallService
+		var budget *mcp.ToolBudget
+		newID := func() (domain.UUID, error) { return domain.NewUUIDv7(clock) }
+		if recorded != nil {
+			_, lookupErr := ledger.GetToolCall(r.Context(), identity, mcp.BoundedToolCallID)
+			var typed *domain.Error
+			if lookupErr == nil {
+				http.Error(w, `{"error":"recorded Run already used"}`, http.StatusConflict)
+				return
+			}
+			if !errors.As(lookupErr, &typed) || typed.Code != domain.CodeNotFound {
+				http.Error(w, `{"error":"recorded Run slot unavailable"}`, http.StatusServiceUnavailable)
+				return
+			}
+			player := &playback{recording: recorded}
+			budget = &mcp.ToolBudget{CallID: mcp.BoundedToolCallID, Replay: player, Query: ledger}
+			calls, err = app.NewRecordedToolCallService(cat, ledger, authorizer, player, validator, clock,
+				newID, sg.SeamB.PolicyProfile, policyVer)
+		} else {
+			calls, err = app.NewToolCallService(cat, ledger, authorizer, execution, execution, validator, clock,
+				newID, sg.SeamB.PolicyProfile, policyVer)
+		}
 		if err != nil {
 			http.Error(w, `{"error":"tool call service init failed"}`, http.StatusInternalServerError)
 			return
@@ -328,7 +391,8 @@ func NewStandingHandlers(ctx context.Context, cfg config.Config, pool *postgres.
 			identity:  identity,
 			tools:     mcp.Tools{Discovery: discovery, Calls: calls, Identity: identity},
 			expiresAt: req.ExpiresAt.UTC(),
-		})
+			budget:    budget,
+		}, sg.MCPHost, time.Duration(cfg.MCP.RequestTimeout))
 		if err != nil {
 			http.Error(w, `{"error":"token generation failed"}`, http.StatusInternalServerError)
 			return

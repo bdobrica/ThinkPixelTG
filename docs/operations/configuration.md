@@ -81,3 +81,15 @@ The invocation's caller context, Run expiry, and current AG decision expiry
 continue to bound execution. A reviewed tool deadline belongs to the immutable
 catalog version. Publish and authorize a new version to change it. Tune
 deployment wait times independently of tool publication.
+
+### Recorded playback for a standing gateway
+
+Set `standing_gateway.replay_recording_file` to an absolute path on a protected
+mount. Use the exact bytes of an immutable XP 1.2.0 recording of up to 256 KiB
+with one interaction for the standing gateway's single pinned read-only tool.
+TG validates the input and output against that tool version at startup.
+
+Set `control_auth_token_file` and provision the normal MCP TLS and AG Seam B
+client identity. Omit the live GitHub endpoint and credential paths. Give the
+gateway network access to AG and its database and restrict access to the
+trusted control listener. See the [versioned receipt](../contracts/mcp.md#recorded-one-call-budget-receipt).

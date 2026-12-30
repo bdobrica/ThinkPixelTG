@@ -105,6 +105,7 @@ type GitHub struct {
 // StandingGateway configures a long-lived multi-Run TG deployment that accepts
 // dynamic Run bindings on the control HTTP listener and serves MCP over HTTPS.
 type StandingGateway struct {
+	ReplayRecordingFile  string        `json:"replay_recording_file,omitempty"`
 	TenantID             string        `json:"tenant_id"`
 	MCPAddress           string        `json:"mcp_address"`
 	MCPHost              string        `json:"mcp_host"`
