@@ -89,3 +89,8 @@ In recorded playback TG reads the operator-provisioned recording, applies
 normal Run-scoped tool authorization and controls, and reports coverage in
 the versioned budget receipt. AR binds the Run and observes the receipt.
 XP owns publication, trial selection, and evaluation.
+
+For the bounded standing Run with mandatory pre-tool policy, TG enforces
+the pinned GR v1 decision after AG approval and before credentials or tool
+dispatch. AR reads the closed slot's content-free, tenant- and Run-scoped
+receipt over TG's trusted control interface. See the [ThinkPixelGR contract](docs/contracts/thinkpixelgr.md#mandatory-pre-tool-profile-for-a-bounded-standing-run).

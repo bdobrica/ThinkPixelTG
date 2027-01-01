@@ -102,19 +102,29 @@ type GitHub struct {
 	Repositories         []string `json:"repositories"`
 }
 
+// PreToolGuardrail pins the mandatory policy of a bounded standing Run.
+type PreToolGuardrail struct {
+	Endpoint  string   `json:"endpoint"`
+	Policy    string   `json:"policy"`
+	TokenFile string   `json:"token_file"`
+	CAFile    string   `json:"ca_file,omitempty"`
+	Timeout   Duration `json:"timeout"`
+}
+
 // StandingGateway configures a long-lived multi-Run TG deployment that accepts
 // dynamic Run bindings on the control HTTP listener and serves MCP over HTTPS.
 type StandingGateway struct {
-	ReplayRecordingFile  string        `json:"replay_recording_file,omitempty"`
-	TenantID             string        `json:"tenant_id"`
-	MCPAddress           string        `json:"mcp_address"`
-	MCPHost              string        `json:"mcp_host"`
-	MCPCertFile          string        `json:"mcp_cert_file"`
-	MCPKeyFile           string        `json:"mcp_key_file"`
-	ControlAuthTokenFile string        `json:"control_auth_token_file"`
-	Tools                []ToolVersion `json:"tools"`
-	SeamB                SeamB         `json:"seam_b"`
-	GitHub               GitHub        `json:"github"`
+	PreToolGuardrail     *PreToolGuardrail `json:"pre_tool_guardrail,omitempty"`
+	ReplayRecordingFile  string            `json:"replay_recording_file,omitempty"`
+	TenantID             string            `json:"tenant_id"`
+	MCPAddress           string            `json:"mcp_address"`
+	MCPHost              string            `json:"mcp_host"`
+	MCPCertFile          string            `json:"mcp_cert_file"`
+	MCPKeyFile           string            `json:"mcp_key_file"`
+	ControlAuthTokenFile string            `json:"control_auth_token_file"`
+	Tools                []ToolVersion     `json:"tools"`
+	SeamB                SeamB             `json:"seam_b"`
+	GitHub               GitHub            `json:"github"`
 }
 
 func setStandingGateway(cfg *Config, input string) error {

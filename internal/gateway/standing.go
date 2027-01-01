@@ -25,6 +25,7 @@ import (
 	"github.com/bdobrica/ThinkPixelTG/internal/adapters/mcp"
 	"github.com/bdobrica/ThinkPixelTG/internal/adapters/postgres"
 	"github.com/bdobrica/ThinkPixelTG/internal/adapters/thinkpixelag"
+	"github.com/bdobrica/ThinkPixelTG/internal/adapters/thinkpixelgr"
 	"github.com/bdobrica/ThinkPixelTG/internal/app"
 	"github.com/bdobrica/ThinkPixelTG/internal/config"
 	"github.com/bdobrica/ThinkPixelTG/internal/connectors"
@@ -51,17 +52,17 @@ type runBindingEntry struct {
 }
 
 type standingRegistry struct {
-	mu         sync.RWMutex
-	byToken    map[[sha256.Size]byte]runBindingEntry
-	byRunID    map[string][sha256.Size]byte
-	replayRuns map[string]time.Time
+	mu          sync.RWMutex
+	byToken     map[[sha256.Size]byte]runBindingEntry
+	byRunID     map[string][sha256.Size]byte
+	boundedRuns map[string]time.Time
 }
 
 func newStandingRegistry() *standingRegistry {
 	return &standingRegistry{
-		byToken:    make(map[[sha256.Size]byte]runBindingEntry),
-		byRunID:    make(map[string][sha256.Size]byte),
-		replayRuns: make(map[string]time.Time),
+		byToken:     make(map[[sha256.Size]byte]runBindingEntry),
+		byRunID:     make(map[string][sha256.Size]byte),
+		boundedRuns: make(map[string]time.Time),
 	}
 }
 
@@ -81,16 +82,16 @@ func (r *standingRegistry) register(entry runBindingEntry, host string, timeout 
 			delete(r.byRunID, existing.identity.RunID)
 		}
 	}
-	for id, expiry := range r.replayRuns {
+	for id, expiry := range r.boundedRuns {
 		if !now.Before(expiry) {
-			delete(r.replayRuns, id)
+			delete(r.boundedRuns, id)
 		}
 	}
 	if entry.budget != nil {
-		if _, exists := r.replayRuns[entry.identity.RunID]; exists {
-			return "", errors.New("recorded Run already bound")
+		if _, exists := r.boundedRuns[entry.identity.RunID]; exists {
+			return "", errors.New("bounded Run already bound")
 		}
-		r.replayRuns[entry.identity.RunID] = entry.expiresAt.Add(time.Minute)
+		r.boundedRuns[entry.identity.RunID] = entry.expiresAt.Add(time.Minute)
 		entry.handler = mcp.NewRunHTTP(entry.tools, host, digest, entry.expiresAt,
 			entry.budget.CallID, "", timeout, *entry.budget)
 	}
@@ -100,6 +101,17 @@ func (r *standingRegistry) register(entry runBindingEntry, host string, timeout 
 	r.byToken[digest] = entry
 	r.byRunID[entry.identity.RunID] = digest
 	return token, nil
+}
+
+func (r *standingRegistry) forRun(runID string) (runBindingEntry, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	key, ok := r.byRunID[runID]
+	if !ok {
+		return runBindingEntry{}, false
+	}
+	entry, ok := r.byToken[key]
+	return entry, ok
 }
 
 func (r *standingRegistry) revoke(runID string) {
@@ -247,7 +259,24 @@ func NewStandingHandlers(ctx context.Context, cfg config.Config, pool *postgres.
 		closeAG()
 		return StandingHandlers{}, err
 	}
-	closeAll := func() { closeGitHub(); closeAG() }
+	closeBase := func() { closeGitHub(); closeAG() }
+	var guardrails []ports.PreToolGuardrail
+	closeAll := closeBase
+	if gr := sg.PreToolGuardrail; gr != nil {
+		if recorded != nil || len(controlToken) == 0 || len(definitions) != 1 ||
+			definitions[0].Risk != domain.RiskRead || definitions[0].SideEffect ||
+			time.Duration(gr.Timeout) >= time.Duration(cfg.MCP.RequestTimeout) {
+			closeBase()
+			return StandingHandlers{}, errors.New("mandatory pre-tool guardrail requires one pinned read-only live tool, authenticated control, and a bounded timeout")
+		}
+		client, err := thinkpixelgr.New(gr.Endpoint, gr.Policy, gr.TokenFile, gr.CAFile, time.Duration(gr.Timeout))
+		if err != nil {
+			closeBase()
+			return StandingHandlers{}, err
+		}
+		guardrails = []ports.PreToolGuardrail{client}
+		closeAll = func() { client.Close(); closeBase() }
+	}
 
 	acquirer, err := postgres.NewLogicalInvocationAcquirer(pool, sg.TenantID)
 	if err != nil {
@@ -299,6 +328,7 @@ func NewStandingHandlers(ctx context.Context, cfg config.Config, pool *postgres.
 			ExpiresAt             time.Time            `json:"expires_at"`
 			Tools                 []config.ToolVersion `json:"tools,omitempty"`
 			ReplayRecordingDigest string               `json:"replay_recording_digest,omitempty"`
+			ToolDiagnostics       bool                 `json:"tool_diagnostics,omitempty"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
 			http.Error(w, `{"error":"invalid json"}`, http.StatusBadRequest)
@@ -312,17 +342,19 @@ func NewStandingHandlers(ctx context.Context, cfg config.Config, pool *postgres.
 			return
 		}
 		now := time.Now()
-		if recorded != nil {
+		if req.ToolDiagnostics != (len(guardrails) != 0) ||
+			(recorded == nil && req.ReplayRecordingDigest != "") ||
+			(recorded != nil && req.ReplayRecordingDigest != recorded.digest) {
+			http.Error(w, `{"error":"requested Run profile unavailable"}`, http.StatusUnprocessableEntity)
+			return
+		}
+		if recorded != nil || req.ToolDiagnostics {
 			runID, parseErr := domain.ParseUUID(req.RunID)
-			if req.ReplayRecordingDigest != recorded.digest || parseErr != nil || runID == (domain.UUID{}) ||
-				runID.String() != req.RunID || !req.ExpiresAt.After(now) ||
-				req.ExpiresAt.After(now.Add(5*time.Minute)) || len(req.Tools) != 0 {
-				http.Error(w, `{"error":"invalid recorded Run binding"}`, http.StatusUnprocessableEntity)
+			if parseErr != nil || runID == (domain.UUID{}) || runID.String() != req.RunID ||
+				!req.ExpiresAt.After(now) || req.ExpiresAt.After(now.Add(5*time.Minute)) || len(req.Tools) != 0 {
+				http.Error(w, `{"error":"invalid bounded Run binding"}`, http.StatusUnprocessableEntity)
 				return
 			}
-		} else if req.ReplayRecordingDigest != "" {
-			http.Error(w, `{"error":"recorded playback unavailable"}`, http.StatusUnprocessableEntity)
-			return
 		}
 		if req.ExpiresAt.IsZero() || !req.ExpiresAt.After(now) {
 			req.ExpiresAt = time.Now().UTC().Add(10 * time.Minute)
@@ -364,24 +396,27 @@ func NewStandingHandlers(ctx context.Context, cfg config.Config, pool *postgres.
 		var calls *app.ToolCallService
 		var budget *mcp.ToolBudget
 		newID := func() (domain.UUID, error) { return domain.NewUUIDv7(clock) }
-		if recorded != nil {
+		if recorded != nil || req.ToolDiagnostics {
 			_, lookupErr := ledger.GetToolCall(r.Context(), identity, mcp.BoundedToolCallID)
 			var typed *domain.Error
 			if lookupErr == nil {
-				http.Error(w, `{"error":"recorded Run already used"}`, http.StatusConflict)
+				http.Error(w, `{"error":"bounded Run already used"}`, http.StatusConflict)
 				return
 			}
 			if !errors.As(lookupErr, &typed) || typed.Code != domain.CodeNotFound {
-				http.Error(w, `{"error":"recorded Run slot unavailable"}`, http.StatusServiceUnavailable)
+				http.Error(w, `{"error":"bounded Run slot unavailable"}`, http.StatusServiceUnavailable)
 				return
 			}
+			budget = &mcp.ToolBudget{CallID: mcp.BoundedToolCallID, Query: ledger}
+		}
+		if recorded != nil {
 			player := &playback{recording: recorded}
-			budget = &mcp.ToolBudget{CallID: mcp.BoundedToolCallID, Replay: player, Query: ledger}
+			budget.Replay = player
 			calls, err = app.NewRecordedToolCallService(cat, ledger, authorizer, player, validator, clock,
 				newID, sg.SeamB.PolicyProfile, policyVer)
 		} else {
 			calls, err = app.NewToolCallService(cat, ledger, authorizer, execution, execution, validator, clock,
-				newID, sg.SeamB.PolicyProfile, policyVer)
+				newID, sg.SeamB.PolicyProfile, policyVer, guardrails...)
 		}
 		if err != nil {
 			http.Error(w, `{"error":"tool call service init failed"}`, http.StatusInternalServerError)
@@ -399,12 +434,47 @@ func NewStandingHandlers(ctx context.Context, cfg config.Config, pool *postgres.
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"run_id":     req.RunID,
-			"token":      token,
-			"expires_at": req.ExpiresAt.UTC(),
-		})
+		response := map[string]any{"run_id": req.RunID, "token": token, "expires_at": req.ExpiresAt.UTC()}
+		if req.ToolDiagnostics {
+			response["tool_diagnostics_version"] = "1.0.0"
+		}
+		_ = json.NewEncoder(w).Encode(response)
 	}))
+
+	if len(guardrails) != 0 {
+		mux.HandleFunc("GET /v1/trusted/run-bindings/{run_id}/tool-diagnostics", requireControlAuth(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			if r.URL.RawQuery != "" || r.URL.ForceQuery || r.ContentLength != 0 {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			runID := r.PathValue("run_id")
+			entry, found := registry.forRun(runID)
+			handler, ok := entry.handler.(interface {
+				ReadClosedBudget(context.Context, func() error) error
+			})
+			if !found || !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			var observation *ports.ToolObservation
+			err := handler.ReadClosedBudget(r.Context(), func() error {
+				var err error
+				observation, err = repositories.Invocations.ToolObservation(r.Context(), runID, mcp.BoundedToolCallID)
+				return err
+			})
+			if err != nil {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(struct {
+				Version string                 `json:"schema_version"`
+				RunID   string                 `json:"run_id"`
+				Tool    *ports.ToolObservation `json:"tool,omitempty"`
+			}{"1.0.0", runID, observation})
+		}))
+	}
 
 	mux.HandleFunc("DELETE /v1/trusted/run-bindings/{run_id}", requireControlAuth(func(w http.ResponseWriter, r *http.Request) {
 		runID := r.PathValue("run_id")

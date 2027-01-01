@@ -232,7 +232,8 @@ func (handler *multiRunHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	if (r.URL.EscapedPath() != HTTPPath && r.URL.EscapedPath() != ReplayBudgetPath) || r.URL.RawQuery != "" || r.URL.ForceQuery {
+	path := r.URL.EscapedPath()
+	if (path != HTTPPath && path != ToolBudgetPath && path != ReplayBudgetPath) || r.URL.RawQuery != "" || r.URL.ForceQuery {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}

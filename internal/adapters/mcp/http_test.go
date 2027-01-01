@@ -59,11 +59,16 @@ func TestRunHTTPBindsTransportAndCommentIdentity(t *testing.T) {
 			}
 			return ports.ToolCallView{ToolCallID: callID}, nil
 		})})
+	// Standing bounded Runs use the same live budget endpoint through the
+	// multi-Run bearer dispatcher.
+	listener := NewMultiRunHTTP(host, func(got [sha256.Size]byte) (Tools, time.Time, http.Handler, bool) {
+		return tools, time.Now().Add(time.Minute), handler, got == digest
+	}, requestTimeout)
 	budget := func(method string) *httptest.ResponseRecorder {
 		request := httptest.NewRequest(method, "https://"+host+ToolBudgetPath, nil)
 		request.Header.Set("Authorization", "Bearer "+token)
 		response := httptest.NewRecorder()
-		handler.ServeHTTP(response, request)
+		listener.ServeHTTP(response, request)
 		return response
 	}
 	if got := budget(http.MethodGet); got.Code != 200 || !strings.Contains(got.Body.String(), `"tool_calls_limit":1`) ||

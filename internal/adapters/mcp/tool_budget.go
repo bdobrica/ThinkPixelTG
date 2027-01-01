@@ -101,3 +101,18 @@ func (handler *runHTTP) serveToolBudget(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(receipt)
 }
+
+// ReadClosedBudget runs a trusted evidence read after the bounded slot has
+// stopped accepting calls and all modifications from the last call are visible.
+func (handler *runHTTP) ReadClosedBudget(ctx context.Context, read func() error) error {
+	if handler.budget == nil || !handler.budgetClosed.Load() {
+		return errors.New("tool budget has not been closed")
+	}
+	select {
+	case handler.requestInProgress <- struct{}{}:
+		defer func() { <-handler.requestInProgress }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return read()
+}

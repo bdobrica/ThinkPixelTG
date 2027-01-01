@@ -85,6 +85,7 @@ type ToolCallService struct {
 	ledger                       ports.InvocationLedger
 	authorizer                   ports.Authorizer
 	credentials                  ports.CredentialBroker
+	preTool                      ports.PreToolGuardrail
 	connector                    ports.ConnectorExecutor
 	validator                    *schema.Validator
 	clock                        domain.Clock
@@ -92,11 +93,23 @@ type ToolCallService struct {
 	policyProfile, policyVersion string
 }
 
-func NewToolCallService(tools ports.InvocationToolResolver, ledger ports.InvocationLedger, authorizer ports.Authorizer, credentials ports.CredentialBroker, connector ports.ConnectorExecutor, validator *schema.Validator, clock domain.Clock, newID func() (domain.UUID, error), policyProfile, policyVersion string) (*ToolCallService, error) {
+func NewToolCallService(tools ports.InvocationToolResolver, ledger ports.InvocationLedger, authorizer ports.Authorizer, credentials ports.CredentialBroker, connector ports.ConnectorExecutor, validator *schema.Validator, clock domain.Clock, newID func() (domain.UUID, error), policyProfile, policyVersion string, guardrail ...ports.PreToolGuardrail) (*ToolCallService, error) {
 	if credentials == nil {
 		return nil, errors.New("live tool-call service requires a credential broker")
 	}
-	return newToolCallService(tools, ledger, authorizer, credentials, connector, validator, clock, newID, policyProfile, policyVersion)
+	service, err := newToolCallService(tools, ledger, authorizer, credentials, connector, validator, clock, newID, policyProfile, policyVersion)
+	if err != nil {
+		return nil, err
+	}
+	if len(guardrail) != 0 {
+		_, recordsGuardrail := ledger.(ports.GuardrailRecorder)
+		_, recordsTerminal := ledger.(InvocationStateRecorder)
+		if len(guardrail) != 1 || guardrail[0] == nil || !recordsGuardrail || !recordsTerminal {
+			return nil, errors.New("mandatory pre-tool guardrail requires a durable receipt recorder")
+		}
+		service.preTool = guardrail[0]
+	}
+	return service, nil
 }
 
 // NewRecordedToolCallService uses the same invocation service with a recorded
@@ -263,11 +276,28 @@ approved:
 		return ToolCallResult{}, domain.NewError(domain.CodeApprovalRequired, "tool invocation requires approval", nil)
 	}
 	decision.Constraints = narrowed
-	if recorder != nil {
-		_ = recorder.UpdateInvocationState(ctx, request.Identity, invocation.ID, "executing", "", nil, now)
-	}
 	executionCtx, cancel := context.WithTimeout(ctx, min(narrowed.MaxDuration, decision.ExpiresAt.Sub(now)))
 	defer cancel()
+	if service.preTool != nil {
+		evaluation, err := service.preTool.Evaluate(executionCtx, request.Identity, invocation, normalized.Canonical)
+		if err != nil || evaluation.Stage != "pre_tool" ||
+			(evaluation.Decision != "allow" && evaluation.Decision != "block") {
+			_ = recorder.UpdateInvocationState(ctx, request.Identity, invocation.ID, "failed", "guardrail_unavailable", nil, domain.UTCNow(service.clock))
+			return ToolCallResult{}, domain.NewError(domain.CodeServiceUnavailable, "mandatory guardrail did not confirm a decision", nil)
+		}
+		if err := service.ledger.(ports.GuardrailRecorder).RecordPreToolGuardrail(ctx, request.Identity, invocation, evaluation, domain.UTCNow(service.clock)); err != nil {
+			return ToolCallResult{}, domain.NewError(domain.CodeServiceUnavailable, "guardrail decision could not be recorded", nil)
+		}
+		if evaluation.Decision == "block" {
+			return ToolCallResult{}, domain.NewError(domain.CodeGuardrailBlocked, "tool call was blocked by the mandatory guardrail", nil)
+		}
+	}
+	if err := executionCtx.Err(); err != nil {
+		return ToolCallResult{}, domain.NewError(domain.CodeAuthorizationDenied, "authorization deadline elapsed before credential resolution", err)
+	}
+	if recorder != nil {
+		_ = recorder.UpdateInvocationState(ctx, request.Identity, invocation.ID, "executing", "", nil, domain.UTCNow(service.clock))
+	}
 	var lease ports.CredentialCapability
 	if service.credentials != nil {
 		lease, err = service.credentials.Resolve(executionCtx, request.Identity, tool, decision)

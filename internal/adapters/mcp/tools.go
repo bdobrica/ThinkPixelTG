@@ -148,7 +148,7 @@ func (tools Tools) call(ctx context.Context, name string, args map[string]json.R
 				}
 				switch typed.Code {
 				case domain.CodeInvalidArguments, domain.CodeReplayConflict, domain.CodeAuthorizationDenied, domain.CodeApprovalRequired,
-					domain.CodeCredentialUnavailable, domain.CodeToolNotFound, domain.CodeConnectorError:
+					domain.CodeCredentialUnavailable, domain.CodeToolNotFound, domain.CodeConnectorError, domain.CodeGuardrailBlocked:
 					code = typed.Code
 				}
 			}
@@ -157,6 +157,9 @@ func (tools Tools) call(ctx context.Context, name string, args map[string]json.R
 		if tools.replay != nil && result.Existing {
 			tools.replay.Miss()
 			return statusResult(map[string]any{"error_code": domain.CodeReplayConflict}, true), nil
+		}
+		if result.State == "blocked" {
+			return statusResult(map[string]any{"error_code": domain.CodeGuardrailBlocked}, true), nil
 		}
 		payload := map[string]any{"tool_call_id": result.Invocation.ToolCallID, "state": result.State, "existing": result.Existing}
 		if len(result.Result) > 0 && json.Valid(result.Result) {
